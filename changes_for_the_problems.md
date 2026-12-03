@@ -1,15 +1,49 @@
 # Changes Log — Item Scanner Price Sync Bug
 
-## Latest Summary — Item 13219
-- **Reported values:** Category B, `RATE=5703`, `DISC_B=45`, `TAX_PER=18`; app showed `3367.66`. The current formula should show **3701.25**.
-- **Finding:** The workbook stores `I_CODE` as a numeric cell with value `13219.0`. The backend previously published that code verbatim, while the app searches for `13219`. Also, the screen kept displaying the item object loaded before sync instead of reloading it after the catalog changed.
-- **Calculation:** The app selects `DISC_B` for category B. `5703 × (1 − 45/100) × (1 + 18/100)` rounds to **3701.25**.
-- **Fix added locally:** Numeric whole-number item codes are normalized (`13219.0` → `13219`), the visible item is refreshed after sync, and manual syncs force a Drive reparse. Text item codes and leading zeros remain unchanged.
-- **To apply:** Deploy the latest backend, build/install a new APK, run **Admin → Sync Now**, then **SYNC DATABASE** in the app. A new APK is needed for the screen refresh and updated app-side sync behavior.
-- **Status:** These latest fixes are in the workspace and have not been deployed. After deployment, item 13219 should resolve to the normalized code and display **3701.25** for the supplied values.
-- **Validation:** Backend build, Flutter analysis, numeric-code parser test, and force-reparse integration check passed. The broader Stage 6 suite has three other failures (tests 2, 15, and 16).
+## Resolution Confirmed — Item 13219
 
-## Problem Summary
+- The admin panel had a different Google Drive workbook selected. The app sync uses the file selected in the admin panel, so it was downloading the wrong catalog even though `itemmast_testing.xlsx` was present in Drive.
+- The user selected `itemmast_testing` in the admin panel, pressed its Sync button, then pressed **SYNC DATABASE** in the app. The item price then worked.
+- The workbook does not need to be renamed to `ITEMMAST.xlsx`; the selected Drive file is the source of truth.
+- Root cause: incorrect Drive file selection in admin configuration. The Flutter change that surfaces failed refreshes was not the fix for this source-selection issue.
+- Follow-up replacement workflow is implemented locally: when the selected Drive ID is trashed or deleted, manual sync adopts the only active `.xlsx` file, regardless of its name, and saves its new ID. Zero or multiple active workbooks produce an error and leave the prior catalog intact.
+- Validation: Stage 6 passed 31/31; Flutter cloud sync passed 26/26; `flutter analyze` and the Next.js production build passed. The full backend chain reaches an unrelated failure in `test-credential-version.ts` test 4.
+- Not deployed. Backend deployment is required before delete-and-reupload replacement becomes automatic in production. A matching client APK is at `build/app/outputs/flutter-apk/item_scanner_v6.apk`.
+
+The earlier handoff below is historical and superseded by this confirmed resolution.
+
+## Earlier Coding-Agent Handoff — Item 13219 (Superseded)
+
+### Problem and confirmed workbook data
+- Client reports the app shows **3367.66** for item `13219`, category B.
+- The supplied workbook row has `RATE=5703`, `DISC_B=45`, and `TAX_PER=18`. The app formula should calculate `5703 × 0.55 × 1.18 = 3701.25`.
+- Parsing the workspace copy with the backend parser originally produced `I_CODE="13219.0"` because the Excel cell is numeric. It produced `RATE="5703.0"`, `DISC_B="45.0"`, and `TAX_PER="18.0"`. After the local parser change, it produces `I_CODE="13219"` and the same pricing fields.
+- The calculation implementation and Category B mapping were reviewed; neither explains `3367.66` when given those three pricing inputs.
+
+### Attempts made and what they were intended to fix
+1. **Force Drive reparse:** Added `force_reparse=true` support in `backend/src/app/api/sync/trigger/route.ts`; the admin page and app manual sync send it. Intended to prevent the unchanged-MD5 optimization from reusing a stale server catalog.
+2. **Normalize numeric item codes:** In `backend/src/lib/excel-parser.ts`, normalize numeric whole-number IDs such as `13219.0` to `13219`, preserving text IDs and leading zeros. Intended to make the workbook row match a search for `13219`.
+3. **Refresh the visible item after sync:** In `lib/main.dart`, re-query the currently displayed item after successful catalog publication. Intended to avoid showing an in-memory pre-sync item.
+4. **Build a new production APK:** Built with `--dart-define=BACKEND_BASE_URL=https://itemscanner.vercel.app` to include the app-side sync and refresh changes.
+
+### Result and status
+- The user reports that the problem is still not working after deployment/sync attempts. **Do not treat the above changes as a confirmed fix.**
+- It is unconfirmed whether the latest backend parser normalization was deployed after it was added, and whether the newly built APK was installed. Earlier, the user confirmed deployment of the force-reparse changes and synced from both the admin portal and app, but still saw `3367.66`.
+- The latest APK was generated at `build/app/outputs/flutter-apk/app-release.apk`.
+
+### Next agent: diagnose before changing the formula
+- Verify the exact deployed backend revision and APK installed on the phone.
+- Capture item `13219`'s actual raw fields at each boundary: parsed Drive catalog/API response, phone SQLite row, and values passed into `calculatePriceAfterTax`: `I_CODE`, `RATE`, `DISC_B`, `TAX_PER`.
+- Confirm the selected category is B and the app is looking up normalized `I_CODE="13219"`.
+- Use those values to locate the fault: wrong API fields means backend/file parsing or wrong Drive file; correct API but wrong SQLite means mobile sync/storage; correct SQLite inputs but wrong display means app runtime/UI. Do not rely on a “sync successful” message alone.
+
+### Validation already run
+- Backend production build, `flutter analyze`, the numeric-code parser test, the force-reparse integration check, and a focused Category B price test passed.
+- The broader Stage 6 suite reported 3 failures (tests 2, 15, and 16); tests 12 and 19, covering numeric-code normalization and force reparse, passed.
+
+The sections below record the earlier multi-category/schema-sync investigation and are historical context, not proof that item 13219 is fixed.
+
+## Historical Problem Summary
 Category B shows correct price only; all other categories show raw `RATE` (discount=0, tax=0). Root cause: `data_version` hash in backend `excel-parser.ts` omitted `DISC_A`–`DISC_N` and `TAX_PER`, so any change to those columns kept the hash identical, devices received `{ up_to_date: true }`, and never re-downloaded the new columns — they remained NULL in SQLite.
 
 ## What Was Done So Far
@@ -62,7 +96,7 @@ This exactly produces the observed symptoms:
 - Category B: discounted rate WITHOUT tax = `2810 × (100−56)/100 = 1236.40`
 - Other categories: raw RATE = `2810` (discount=0, tax=0)
 
-## Current Status (After New Session Fixes)
+## Historical Status (After Earlier Schema Fixes)
 - **Parser hash fix:** Applied ✅
 - **`CatalogItem` type fix:** Applied ✅ (was missing 14 columns)
 - **`/api/sync/data` response fix:** Applied ✅ (was only sending 7 fields)
@@ -102,7 +136,7 @@ bypasses the MD5 short-circuit and forces re-parse.
 ### 7. Added `PARSER_SCHEMA_VERSION = 2` (`backend/src/lib/excel-parser.ts`)
 ### 8. Schema-aware sync trigger (`backend/src/app/api/sync/trigger/route.ts`)
 
-## What Needs to Happen Next
+## Historical Follow-Up (Earlier Schema Fixes; Superseded by Current Handoff)
 
 ### 1. Deploy to Vercel
 ```bash

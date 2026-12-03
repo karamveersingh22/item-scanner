@@ -50,7 +50,12 @@ import { POST as selectFileRoute } from '../src/app/api/google-drive/select/rout
 import { POST as triggerSyncRoute } from '../src/app/api/sync/trigger/route';
 import { GET as syncStatusRoute } from '../src/app/api/sync/status/route';
 import { GET as syncDataRoute } from '../src/app/api/sync/data/route';
-import { setMockDriveFile, clearMockDriveFiles } from '../src/lib/google-drive';
+import {
+  setMockDriveFile,
+  setMockDriveFileById,
+  setMockDriveSpreadsheetList,
+  clearMockDriveFiles,
+} from '../src/lib/google-drive';
 import { createMockXlsxBuffer, parseExcelBuffer } from '../src/lib/excel-parser';
 import { encryptToken } from '../src/lib/encryption';
 import crypto from 'crypto';
@@ -928,6 +933,208 @@ async function runStage6Tests() {
     );
   } catch (e: any) {
     record(27, 'PERFORMANCE', '50k benchmark check', false, e.message);
+  }
+
+  // -------------------------------------------------------------------------
+  // CATEGORY 7: DRIVE FILE REPLACEMENT
+  // -------------------------------------------------------------------------
+
+  // 28. A trashed selected file is replaced by the sole active workbook, whatever its name.
+  try {
+    const oldFileId = 'drive-file-trashed-before-reupload';
+    const replacementFileId = 'drive-file-new-itemmast-testing';
+    const replacementName = 'itemmast_testing.xlsx';
+    const replacementBuffer = createMockXlsxBuffer(
+      [{
+        I_CODE: '13219',
+        ITEM_NAME: 'ONE PC SEAT EUROPA 105 W ROK',
+        DESCRIBE: 'Replacement workbook row',
+        QUANTITY: '29',
+        RATE: '5703',
+        DISC_PER: '0',
+        DISC_B: '45',
+        TAX_PER: '18',
+      }],
+      ['I_CODE', 'ITEM_NAME', 'DESCRIBE', 'QUANTITY', 'RATE', 'DISC_PER', 'DISC_B', 'TAX_PER']
+    );
+
+    await db.updateCompanySyncState(companyId, {
+      google_drive_file_id: oldFileId,
+      google_drive_file_name: 'itemmast_testing.xlsx',
+    });
+    setMockDriveFileById(oldFileId, {
+      buffer: createMockXlsxBuffer([
+        { I_CODE: '13219', ITEM_NAME: 'ONE PC SEAT EUROPA 105 W ROK', QUANTITY: '0', RATE: '5189', DISC_PER: '0', DISC_B: '45' },
+      ]),
+      trashed: true,
+    });
+    setMockDriveFileById(replacementFileId, {
+      buffer: replacementBuffer,
+      md5Checksum: crypto.createHash('md5').update(replacementBuffer).digest('hex'),
+      modifiedTime: new Date().toISOString(),
+    });
+    setMockDriveSpreadsheetList(companyId, [{
+      id: replacementFileId,
+      name: replacementName,
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      modifiedTime: new Date().toISOString(),
+      size: String(replacementBuffer.length),
+      trashed: false,
+    }]);
+
+    const res = await triggerSyncRoute(createJsonRequest(
+      '/api/sync/trigger?force_reparse=true', 'POST', undefined, token
+    ));
+    const json = await res.json();
+    const updatedCompany = await db.getCompany();
+    const catalog = await db.getCompanyItems(companyId, { limit: 10 });
+    const row = catalog.items.find((item) => item.i_code === '13219');
+    const passed =
+      res.status === 200 &&
+      json.success === true &&
+      json.data.item_count === 1 &&
+      updatedCompany.google_drive_file_id === replacementFileId &&
+      updatedCompany.google_drive_file_name === replacementName &&
+      row?.rate === '5703' &&
+      row?.quantity === '29' &&
+      row?.disc_b === '45' &&
+      row?.tax_per === '18';
+
+    record(
+      28,
+      'DRIVE_AUTH',
+      'Manual sync adopts the sole active re-uploaded workbook by ID, regardless of filename',
+      passed,
+      `Status: ${res.status}, selected: ${updatedCompany.google_drive_file_name}/${updatedCompany.google_drive_file_id}, row: ${JSON.stringify(row)}`
+    );
+  } catch (e: any) {
+    record(28, 'DRIVE_AUTH', 'Single replacement workbook sync', false, e.message);
+  }
+
+  // 29. A permanently deleted selection is replaced by the sole active workbook.
+  try {
+    const deletedFileId = 'drive-file-permanently-deleted';
+    const replacementFileId = 'drive-file-after-permanent-delete';
+    const replacementBuffer = createMockXlsxBuffer(
+      [{ I_CODE: '13219', ITEM_NAME: 'ONE PC SEAT EUROPA 105 W ROK', DESCRIBE: 'Replacement workbook row', QUANTITY: '31', RATE: '6000', DISC_PER: '0', DISC_B: '40' }],
+      ['I_CODE', 'ITEM_NAME', 'DESCRIBE', 'QUANTITY', 'RATE', 'DISC_PER', 'DISC_B']
+    );
+    await db.updateCompanySyncState(companyId, {
+      google_drive_file_id: deletedFileId,
+      google_drive_file_name: 'old-workbook.xlsx',
+    });
+    setMockDriveFileById(deletedFileId, {
+      buffer: Buffer.from('permanently deleted workbook'),
+      deleted: true,
+    });
+    setMockDriveFileById(replacementFileId, { buffer: replacementBuffer });
+    setMockDriveSpreadsheetList(companyId, [{
+      id: replacementFileId,
+      name: 'client_prices.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      trashed: false,
+    }]);
+
+    const res = await triggerSyncRoute(createJsonRequest(
+      '/api/sync/trigger?force_reparse=true', 'POST', undefined, token
+    ));
+    const json = await res.json();
+    const updatedCompany = await db.getCompany();
+    const catalog = await db.getCompanyItems(companyId, { limit: 10 });
+    const row = catalog.items.find((item) => item.i_code === '13219');
+    const passed =
+      res.status === 200 &&
+      json.success === true &&
+      updatedCompany.google_drive_file_id === replacementFileId &&
+      updatedCompany.google_drive_file_name === 'client_prices.xlsx' &&
+      row?.rate === '6000' &&
+      row?.quantity === '31';
+
+    record(
+      29,
+      'DRIVE_AUTH',
+      'Manual sync recovers when the selected file ID was permanently deleted',
+      passed,
+      `Status: ${res.status}, selected: ${updatedCompany.google_drive_file_name}/${updatedCompany.google_drive_file_id}, row: ${JSON.stringify(row)}`
+    );
+  } catch (e: any) {
+    record(29, 'DRIVE_AUTH', 'Deleted replacement workbook sync', false, e.message);
+  }
+
+  // 30. Multiple active workbooks are rejected instead of choosing one arbitrarily.
+  try {
+    const oldFileId = 'drive-file-trashed-ambiguous-test';
+    const existingCatalog = await db.getCompanyItems(companyId, { limit: 10 });
+    await db.updateCompanySyncState(companyId, {
+      google_drive_file_id: oldFileId,
+      google_drive_file_name: 'previous.xlsx',
+    });
+    setMockDriveFileById(oldFileId, {
+      buffer: Buffer.from('trashed old workbook'),
+      trashed: true,
+    });
+    setMockDriveSpreadsheetList(companyId, [
+      { id: 'active-workbook-a', name: 'itemmast_testing.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+      { id: 'active-workbook-b', name: 'backup.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    ]);
+
+    const res = await triggerSyncRoute(createJsonRequest(
+      '/api/sync/trigger?force_reparse=true', 'POST', undefined, token
+    ));
+    const json = await res.json();
+    const afterCatalog = await db.getCompanyItems(companyId, { limit: 10 });
+    const passed =
+      res.status === 409 &&
+      json.success === false &&
+      json.error.includes('2 active Excel workbooks') &&
+      (await db.getCompany()).google_drive_file_id === oldFileId &&
+      afterCatalog.total === existingCatalog.total &&
+      afterCatalog.items.some((item) => item.i_code === '13219' && item.rate === '6000');
+
+    record(
+      30,
+      'DRIVE_AUTH',
+      'Multiple active workbooks fail clearly and preserve the published catalog',
+      passed,
+      `Status: ${res.status}, Error: ${json.error}, Previous rows preserved: ${afterCatalog.total}`
+    );
+  } catch (e: any) {
+    record(30, 'DRIVE_AUTH', 'Ambiguous replacement workbook check', false, e.message);
+  }
+
+  // 31. No active workbook after deletion returns a clear error and preserves catalog data.
+  try {
+    const oldFileId = 'drive-file-trashed-no-replacement';
+    await db.updateCompanySyncState(companyId, {
+      google_drive_file_id: oldFileId,
+      google_drive_file_name: 'previous.xlsx',
+    });
+    setMockDriveFileById(oldFileId, {
+      buffer: Buffer.from('trashed old workbook'),
+      trashed: true,
+    });
+    setMockDriveSpreadsheetList(companyId, []);
+
+    const res = await triggerSyncRoute(createJsonRequest(
+      '/api/sync/trigger?force_reparse=true', 'POST', undefined, token
+    ));
+    const json = await res.json();
+    const catalog = await db.getCompanyItems(companyId, { limit: 10 });
+    const passed =
+      res.status === 400 &&
+      json.success === false &&
+      json.error.includes('no active Excel workbook') &&
+      catalog.items.some((item) => item.i_code === '13219' && item.rate === '6000');
+
+    record(
+      31,
+      'DRIVE_AUTH',
+      'No active replacement workbook returns an actionable error and preserves catalog data',
+      passed,
+      `Status: ${res.status}, Error: ${json.error}`
+    );
+  } catch (e: any) {
+    record(31, 'DRIVE_AUTH', 'Missing replacement workbook check', false, e.message);
   }
 
   // -------------------------------------------------------------------------

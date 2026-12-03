@@ -14,8 +14,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Mock ApiService for deterministic, offline testing of all sync scenarios
 class MockSyncApiService extends ApiService {
   final Map<String, dynamic> Function(Uri uri, String? token) onGet;
+  final Future<void> Function({required String token, required bool forceReparse})? onTrigger;
 
-  MockSyncApiService(this.onGet);
+  MockSyncApiService(this.onGet, {this.onTrigger});
+
+  @override
+  Future<void> triggerSync({
+    required String token,
+    bool forceReparse = false,
+    String? overrideBaseUrl,
+  }) async {
+    await onTrigger?.call(token: token, forceReparse: forceReparse);
+  }
 
   @override
   Future<SyncDataResponse> fetchSyncData({
@@ -742,6 +752,114 @@ void main() {
   });
 
   group('Stage 8: Automatic Synchronization, Rate-Limiting & Production Readiness', () {
+    test('Manual Drive publish failure reports failure and preserves the current catalog', () async {
+      final auth = AuthService();
+      await FlutterSecureStorage().write(key: 'company_auth_token', value: 'valid-jwt');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'company_cached_profile',
+        jsonEncode({'id': 'uuid-drive-failure', 'company_name': 'Drive Failure Co', 'username': 'drive_failure', 'status': 'ACTIVE'}),
+      );
+      await auth.restoreSession();
+
+      var catalogFetches = 0;
+      final api = MockSyncApiService(
+        (uri, token) {
+          catalogFetches++;
+          return {
+            'body': {
+              'success': true,
+              'data': {
+                'up_to_date': true,
+                'data_version': 'stale-cloud-version',
+                'item_count': 1,
+                'items': [],
+              },
+            },
+          };
+        },
+        onTrigger: ({required token, required forceReparse}) async {
+          expect(forceReparse, true);
+          throw ApiException('Selected Drive workbook could not be read', statusCode: 404);
+        },
+      );
+
+      final db = MockMemoryDatabaseService();
+      db.seedItems([
+        {'I_CODE': '13219', 'RATE': '5189', 'DISC_B': '45', 'TAX_PER': '18'},
+      ]);
+      await prefs.setString(CloudSyncService.kCatalogDataVersionKey, 'stale-local-version');
+
+      final syncService = CloudSyncService.forTesting(
+        authService: auth,
+        apiService: api,
+        dbService: db,
+      );
+
+      final success = await syncService.synchronize(force: true);
+
+      expect(success, false);
+      expect(syncService.state.isFailed, true);
+      expect(syncService.state.message, contains('Selected Drive workbook could not be read'));
+      expect(catalogFetches, 0, reason: 'A failed Drive publish must not fall back to stale cloud data.');
+      expect(await db.getItemCount(), 1);
+      expect((await db.findItem('13219'))?['RATE'], '5189');
+      expect(prefs.getString(CloudSyncService.kCatalogDataVersionKey), 'stale-local-version');
+    });
+
+    test('Ambiguous replacement workbook conflict fails instead of downloading the old catalog', () async {
+      final auth = AuthService();
+      await FlutterSecureStorage().write(key: 'company_auth_token', value: 'valid-jwt');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'company_cached_profile',
+        jsonEncode({'id': 'uuid-drive-ambiguous', 'company_name': 'Drive Ambiguous Co', 'username': 'drive_ambiguous', 'status': 'ACTIVE'}),
+      );
+      await auth.restoreSession();
+
+      var catalogFetches = 0;
+      final api = MockSyncApiService(
+        (uri, token) {
+          catalogFetches++;
+          return {
+            'body': {
+              'success': true,
+              'data': {
+                'up_to_date': true,
+                'data_version': 'stale-cloud-version',
+                'item_count': 1,
+                'items': [],
+              },
+            },
+          };
+        },
+        onTrigger: ({required token, required forceReparse}) async {
+          throw ApiException(
+            'Found 2 active Excel workbooks in Google Drive. Select the intended file.',
+            statusCode: 409,
+          );
+        },
+      );
+
+      final db = MockMemoryDatabaseService();
+      db.seedItems([
+        {'I_CODE': '13219', 'RATE': '5189', 'DISC_B': '45', 'TAX_PER': '18'},
+      ]);
+      final syncService = CloudSyncService.forTesting(
+        authService: auth,
+        apiService: api,
+        dbService: db,
+      );
+
+      final success = await syncService.synchronize(force: true);
+
+      expect(success, false);
+      expect(syncService.state.isFailed, true);
+      expect(syncService.state.message, contains('2 active Excel workbooks'));
+      expect(catalogFetches, 0);
+      expect((await db.findItem('13219'))?['RATE'], '5189');
+    });
+
     test('Category 9: Minimum sync interval skips network calls within window and force bypasses it', () async {
       final auth = AuthService();
       await FlutterSecureStorage().write(key: 'company_auth_token', value: 'valid-jwt');

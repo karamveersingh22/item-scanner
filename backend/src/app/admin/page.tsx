@@ -198,7 +198,7 @@ export default function AdminDashboardPage() {
               <p className="text-xs text-white/50 mt-1">
                 {driveStatus?.connected
                   ? 'Private company Google Drive connected via OAuth 2.0.'
-                  : "Connect your company's Google Drive to select the itemmast.xlsx data source."}
+                  : "Connect your company's Google Drive to select the item data workbook."}
               </p>
             </div>
           </div>
@@ -240,7 +240,7 @@ export default function AdminDashboardPage() {
           <div className="mt-6 pt-5 border-t border-[#2A2A4A]/80 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <div className="p-3.5 rounded-xl bg-[#0F0F22] border border-[#2A2A4A]">
               <div className="text-white/40 font-semibold uppercase tracking-wider text-[10px]">Selected File</div>
-              <div className="text-sm font-bold text-white mt-1">{driveStatus.file_name || 'itemmast.xlsx'}</div>
+              <div className="text-sm font-bold text-white mt-1">{driveStatus.file_name || 'No workbook selected'}</div>
             </div>
             <div className="p-3.5 rounded-xl bg-[#0F0F22] border border-[#2A2A4A]">
               <div className="text-white/40 font-semibold uppercase tracking-wider text-[10px]">File ID</div>

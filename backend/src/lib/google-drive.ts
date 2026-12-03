@@ -14,6 +14,16 @@ export interface DriveFileItem {
   mimeType: string;
   modifiedTime?: string;
   size?: string;
+  trashed?: boolean;
+}
+
+export class AmbiguousDriveWorkbookError extends Error {
+  constructor(count: number) {
+    super(
+      `Found ${count} active Excel workbooks in Google Drive. Keep only the current workbook, or select the intended file in the admin panel.`
+    );
+    this.name = 'AmbiguousDriveWorkbookError';
+  }
 }
 
 function getOAuth2Config() {
@@ -194,6 +204,9 @@ export async function listSpreadsheetsInDrive(company: Company): Promise<DriveFi
 
   // Mock list for testing
   if (accessToken.startsWith('mock-access-token') || process.env.MOCK_GOOGLE_DRIVE === 'true') {
+    const configuredMockList = mockDriveSpreadsheetLists.get(company.id);
+    if (configuredMockList) return [...configuredMockList];
+
     return [
       {
         id: 'mock-file-id-itemmast-001',
@@ -222,45 +235,40 @@ export async function listSpreadsheetsInDrive(company: Company): Promise<DriveFi
   // Live Google Drive API call
   // Query for .xlsx mime types or spreadsheets not trashed
   const query = "trashed = false and (mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or name contains '.xlsx')";
-  const fields = 'files(id, name, mimeType, modifiedTime, size)';
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=${encodeURIComponent(fields)}&pageSize=50`;
+  const fields = 'nextPageToken,files(id, name, mimeType, modifiedTime, size, trashed)';
+  const files: DriveFileItem[] = [];
+  let pageToken: string | undefined;
 
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  do {
+    const params = new URLSearchParams({ q: query, fields, pageSize: '1000' });
+    if (pageToken) params.set('pageToken', pageToken);
 
-  if (!response.ok) {
-    throw new Error(`Google Drive API error: ${response.status} ${response.statusText}`);
-  }
+    const response = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
 
-  const data = await response.json();
-  return (data.files || []) as DriveFileItem[];
+    if (!response.ok) {
+      throw new Error(`Google Drive API error: ${response.status} ${response.statusText}`);
+    }
+
+    const data = await response.json();
+    files.push(...((data.files || []) as DriveFileItem[]));
+    pageToken = data.nextPageToken;
+  } while (pageToken);
+
+  return files.filter((file) => file.trashed !== true);
 }
 
 /**
- * Find the target ITEMMAST.xlsx file.
- * Strategy: prefer exact name match "ITEMMAST.xlsx" (case-insensitive), newest first.
- * Falls back to any .xlsx if only one exists.
+ * Resolve a replacement workbook without guessing. This is used when the
+ * previously selected Drive file has been trashed or deleted. The client's
+ * workflow keeps one active workbook, so adopting a replacement is safe only
+ * when exactly one active spreadsheet is present.
  */
-export async function findTargetSpreadsheet(company: Company): Promise<DriveFileItem | null> {
-  const files = await listSpreadsheetsInDrive(company);
-  if (!files.length) return null;
-
-  // Prefer exact name match (case-insensitive)
-  const exactMatches = files.filter(f => f.name.toLowerCase() === 'itemmast.xlsx');
-  if (exactMatches.length > 0) {
-    exactMatches.sort((a, b) => new Date(b.modifiedTime || 0).getTime() - new Date(a.modifiedTime || 0).getTime());
-    return exactMatches[0];
-  }
-
-  // If only one xlsx file exists, use it
-  if (files.length === 1) {
-    return files[0];
-  }
-
-  // Multiple files but no exact name match - return newest
-  files.sort((a, b) => new Date(b.modifiedTime || 0).getTime() - new Date(a.modifiedTime || 0).getTime());
-  return files[0];
+export async function findSingleActiveSpreadsheet(company: Company): Promise<DriveFileItem | null> {
+  const files = (await listSpreadsheetsInDrive(company)).filter((file) => file.trashed !== true);
+  if (files.length > 1) throw new AmbiguousDriveWorkbookError(files.length);
+  return files[0] ?? null;
 }
 
 /**
@@ -271,16 +279,30 @@ interface MockDriveFileData {
   md5Checksum?: string;
   modifiedTime?: string;
   size?: number;
+  trashed?: boolean;
+  deleted?: boolean;
 }
 
 const mockDriveFiles = new Map<string, MockDriveFileData>();
+const mockDriveFilesById = new Map<string, MockDriveFileData>();
+const mockDriveSpreadsheetLists = new Map<string, DriveFileItem[]>();
 
 export function setMockDriveFile(companyId: string, data: MockDriveFileData) {
   mockDriveFiles.set(companyId, data);
 }
 
+export function setMockDriveFileById(fileId: string, data: MockDriveFileData) {
+  mockDriveFilesById.set(fileId, data);
+}
+
+export function setMockDriveSpreadsheetList(companyId: string, files: DriveFileItem[]) {
+  mockDriveSpreadsheetLists.set(companyId, files);
+}
+
 export function clearMockDriveFiles() {
   mockDriveFiles.clear();
+  mockDriveFilesById.clear();
+  mockDriveSpreadsheetLists.clear();
 }
 
 /**
@@ -288,9 +310,11 @@ export function clearMockDriveFiles() {
  * Optional fileId overrides company.google_drive_file_id (for auto-detected files).
  */
 export async function getDriveFileMetadata(company: Company, fileId?: string): Promise<{
+  name?: string;
   modifiedTime?: string;
   size?: string;
   md5Checksum?: string;
+  trashed?: boolean;
 }> {
   const targetFileId = fileId || company.google_drive_file_id;
   if (!targetFileId) {
@@ -301,22 +325,25 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
 
   // Mock Mode
   if (accessToken.startsWith('mock-access-token') || process.env.MOCK_GOOGLE_DRIVE === 'true') {
-    const mock = mockDriveFiles.get(company.id);
+    const mock = mockDriveFilesById.get(targetFileId) || mockDriveFiles.get(company.id);
+    if (mock?.deleted) throw new Error('Google Drive API error (404): File not found.');
     if (mock) {
       return {
         modifiedTime: mock.modifiedTime || new Date().toISOString(),
         size: mock.size ? String(mock.size) : String(mock.buffer.length),
         md5Checksum: mock.md5Checksum || crypto.createHash('md5').update(mock.buffer).digest('hex'),
+        trashed: mock.trashed ?? false,
       };
     }
     return {
       modifiedTime: '2026-09-07T10:00:00.000Z',
       size: '15420',
       md5Checksum: 'mock-md5-itemmast-v1',
+      trashed: false,
     };
   }
 
-  const fields = 'id,name,mimeType,modifiedTime,size,md5Checksum';
+  const fields = 'id,name,mimeType,modifiedTime,size,md5Checksum,trashed';
   const url = `https://www.googleapis.com/drive/v3/files/${targetFileId}?fields=${encodeURIComponent(fields)}`;
 
   const response = await fetch(url, {
@@ -329,9 +356,11 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
 
   const data = await response.json();
   return {
+    name: data.name,
     modifiedTime: data.modifiedTime,
     size: data.size,
     md5Checksum: data.md5Checksum,
+    trashed: data.trashed === true,
   };
 }
 
@@ -354,7 +383,7 @@ export async function downloadDriveFile(company: Company, fileId?: string): Prom
 
   // Mock Mode
   if (accessToken.startsWith('mock-access-token') || process.env.MOCK_GOOGLE_DRIVE === 'true') {
-    const mock = mockDriveFiles.get(company.id);
+    const mock = mockDriveFilesById.get(targetFileId) || mockDriveFiles.get(company.id);
     if (mock) {
       return {
         buffer: mock.buffer,

@@ -134,18 +134,17 @@ class CloudSyncService {
         );
         await _apiService.triggerSync(token: token, forceReparse: true);
       } on ApiException catch (e) {
-        if (e.statusCode == 409) {
+        final isConcurrentSync =
+            e.statusCode == 409 && e.message.contains('Synchronization is already in progress');
+        if (isConcurrentSync) {
           debugPrint('[CloudSyncService] Server sync already in progress, proceeding to fetch');
-        } else if (e.isUnauthorized || e.statusCode == 403) {
-          rethrow;
-        } else if (e.statusCode == 400) {
-          // Excel error (duplicate I_CODE, missing columns) - fail fast with message
-          rethrow;
-        } else if (e.isNetworkError || (e.statusCode != null && e.statusCode! >= 500)) {
-          // Transient - let outer retry handle
-          rethrow;
         } else {
-          debugPrint('[CloudSyncService] Trigger warning: ${e.message}, trying fetch anyway');
+          // A manual sync promises to refresh Drive -> cloud -> device. If the
+          // Drive publish failed, fetching the previous cloud catalog can make
+          // stale prices look like a successful refresh. Preserve the existing
+          // local catalog, but surface the publish failure to the user.
+          await _handleTerminalError(e);
+          return false;
         }
       }
     }

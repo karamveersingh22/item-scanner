@@ -1,13 +1,19 @@
 import { NextRequest } from 'next/server';
 import { authenticateRequest } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { downloadDriveFile, getDriveFileMetadata, findTargetSpreadsheet, DriveFileItem } from '@/lib/google-drive';
+import {
+  AmbiguousDriveWorkbookError,
+  downloadDriveFile,
+  findSingleActiveSpreadsheet,
+  getDriveFileMetadata,
+  DriveFileItem,
+} from '@/lib/google-drive';
 import { parseExcelBuffer, ExcelValidationError, PARSER_SCHEMA_VERSION } from '@/lib/excel-parser';
 import { apiError, apiSuccess } from '@/lib/response';
 
 /**
  * POST /api/sync/trigger
- * Triggers server-side synchronization of the authenticated company's selected itemmast.xlsx.
+ * Triggers server-side synchronization of the authenticated company's selected workbook.
  *
  * Security & Isolation:
  * - Derives company identity exclusively from the authenticated session (JWT cookie/bearer).
@@ -38,33 +44,52 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 2. Resolve target file: use stored file_id if valid, else auto-detect ITEMMAST.xlsx
+    // 2. Resolve the selected file. Drive file names are not unique; the stored
+    // ID is authoritative while it points to an active file.
     let targetFileId = company.google_drive_file_id;
     let targetFileName = company.google_drive_file_name;
     let targetFolderId = company.google_drive_folder_id;
-
-    // If no stored file_id, or we want to auto-detect on every sync (simpler for client)
-    // Try stored file first, if not found (404), auto-detect
     let useStoredFile = Boolean(targetFileId);
 
     if (useStoredFile) {
       try {
-        // Quick metadata check to verify stored file still exists
-        await getDriveFileMetadata(company);
+        const selectedMetadata = await getDriveFileMetadata(company, targetFileId!);
+        if (selectedMetadata.trashed === true) {
+          console.info('Selected Drive workbook is in Trash; searching for its active replacement.');
+          useStoredFile = false;
+        } else if (selectedMetadata.name && selectedMetadata.name !== targetFileName) {
+          // A rename preserves the Drive ID, so keep using that file and refresh
+          // the display name stored in the company configuration.
+          targetFileName = selectedMetadata.name;
+          await db.updateCompanySyncState(company.id, {
+            google_drive_file_name: targetFileName,
+          });
+        }
       } catch (err: any) {
         console.warn('Stored file metadata check failed, falling back to auto-detect:', err.message);
-        // Stored file not found (deleted/replaced), fall back to auto-detect
         useStoredFile = false;
       }
     }
 
     if (!useStoredFile) {
-      // Auto-detect: find ITEMMAST.xlsx (or only xlsx file)
+      // Admin selection is required for initial setup. When an already-selected
+      // file is deleted or trashed, replace it automatically only if Drive has
+      // exactly one active Excel workbook, regardless of its filename.
+      if (!company.google_drive_file_id) {
+        return apiError(
+          'No Google Drive file has been selected. Select the initial workbook in the admin panel.',
+          400
+        );
+      }
+
       let target: DriveFileItem | null = null;
       try {
-        target = await findTargetSpreadsheet(company);
+        target = await findSingleActiveSpreadsheet(company);
       } catch (err: any) {
         console.error('Auto-detect failed:', err.message);
+        if (err instanceof AmbiguousDriveWorkbookError) {
+          return apiError(err.message, 409);
+        }
         // Check if it's an auth error (token expired)
         if (err.message?.includes('401') || err.message?.includes('403') || err.message?.includes('unauthorized') || err.message?.includes('invalid_grant')) {
           return apiError(
@@ -80,7 +105,7 @@ export async function POST(request: NextRequest) {
       
       if (!target) {
         return apiError(
-          'No Excel spreadsheet (.xlsx) found in Google Drive. Please upload ITEMMAST.xlsx first.',
+          'The selected workbook was deleted or moved to Trash, and no active Excel workbook was found in Google Drive.',
           400
         );
       }
@@ -112,7 +137,7 @@ export async function POST(request: NextRequest) {
     // since the last catalog was published. This ensures that parser schema upgrades
     // (e.g. adding disc_a..disc_n + tax_per) force a re-parse even if the Drive file
     // itself hasn't changed.
-    let remoteMetadata: { md5Checksum?: string; modifiedTime?: string } | null = null;
+    let remoteMetadata: { md5Checksum?: string; modifiedTime?: string; trashed?: boolean } | null = null;
     let schemaUpgradeNeeded = false;
 
     // Detect schema upgrade: if the current data_version was computed with an older
@@ -142,6 +167,15 @@ export async function POST(request: NextRequest) {
       if (targetFileId) {
         remoteMetadata = await getDriveFileMetadata(company, targetFileId);
       }
+    } catch {
+      // Best-effort metadata check; proceed to full download if metadata lookup fails
+    }
+
+    if (remoteMetadata?.trashed === true) {
+      throw new Error('The selected Google Drive workbook was moved to Trash during sync. Please try again.');
+    }
+
+    try {
       if (
         !forceReparse &&
         !schemaUpgradeNeeded &&
@@ -164,7 +198,7 @@ export async function POST(request: NextRequest) {
         });
       }
     } catch {
-      // Best-effort metadata check; proceed to full download if metadata lookup fails
+      // If reading the current catalog fails, proceed with a full download.
     }
 
     // 5. Download selected Excel file from Google Drive API
@@ -197,6 +231,7 @@ export async function POST(request: NextRequest) {
       parseResult = parseExcelBuffer(buffer);
     } catch (err: any) {
       console.error('Excel parse failed:', err.message);
+      if (err instanceof ExcelValidationError) throw err;
       throw new Error(`Invalid Excel file: ${err.message}`);
     }
 
@@ -217,7 +252,7 @@ export async function POST(request: NextRequest) {
     const totalDuration = Date.now() - downloadStart;
 
     return apiSuccess({
-      message: `Successfully synchronized ${parseResult.item_count} items from ${targetFileName || 'itemmast.xlsx'}.`,
+      message: `Successfully synchronized ${parseResult.item_count} items from ${targetFileName || 'the selected workbook'}.`,
       item_count: parseResult.item_count,
       data_version: parseResult.data_version,
       google_drive_md5: finalDriveMd5,

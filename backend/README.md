@@ -33,7 +33,7 @@ backend/
 │   │   │   │   ├── callback/route.ts    # GET: OAuth callback handler
 │   │   │   │   ├── disconnect/route.ts  # POST: Safely unlink Google Drive
 │   │   │   │   ├── files/route.ts       # GET: List Drive spreadsheets
-│   │   │   │   ├── select/route.ts      # POST: Select ITEMMAST.xlsx file
+│   │   │   │   ├── select/route.ts      # POST: Select the item workbook
 │   │   │   │   ├── status/route.ts      # GET: Connection status
 │   │   │   │   └── test/route.ts        # GET: Verify Drive token validity
 │   │   │   └── sync/
@@ -113,7 +113,7 @@ Template file: `.env.example` (names only):
 * `GET /api/google-drive/callback`: Handle OAuth redirect and encrypt refresh token.
 * `GET /api/google-drive/status`: Connection health and active spreadsheet filename.
 * `GET /api/google-drive/files`: List available `.xlsx` files from connected Drive.
-* `POST /api/google-drive/select`: Select `ITEMMAST.xlsx` file.
+* `POST /api/google-drive/select`: Select the item workbook (`.xlsx`).
 * `POST /api/google-drive/disconnect`: Unlink Drive without touching Drive files.
 * `GET /api/google-drive/test`: Test authorization validity.
 

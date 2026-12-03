@@ -199,7 +199,7 @@ export default function GoogleDrivePage() {
       <div className="border-b border-[#2A2A4A] pb-4">
         <h1 className="text-2xl font-bold text-white">Google Drive Integration</h1>
         <p className="text-sm text-white/50 mt-1">
-          Authorize your organization's Google Drive and choose the <span className="font-mono text-white/70">itemmast.xlsx</span> file.
+          Authorize your organization's Google Drive and choose the Excel workbook that contains the item data.
         </p>
       </div>
 
@@ -309,7 +309,7 @@ export default function GoogleDrivePage() {
                 onClick={handleLoadFiles}
                 className="px-4 py-2 rounded-xl text-xs font-bold text-[#FF8C00] bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/20 transition cursor-pointer"
               >
-                {status?.file_id ? 'Change File' : 'Select itemmast.xlsx'}
+                {status?.file_id ? 'Change File' : 'Select Workbook'}
               </button>
             </div>
 
@@ -350,7 +350,7 @@ export default function GoogleDrivePage() {
             <div>
               <h2 className="text-lg font-bold text-white">Select Inventory Spreadsheet</h2>
               <p className="text-xs text-white/50 mt-0.5">
-                Choose the <span className="font-mono text-white/80">itemmast.xlsx</span> file from your connected Google Drive.
+                Choose the `.xlsx` workbook from your connected Google Drive.
               </p>
             </div>
             <button

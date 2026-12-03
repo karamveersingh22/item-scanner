@@ -82,7 +82,7 @@ flowchart TD
 
 ### Two-Phase Publication (server)
 
-1. Client uploads/overwrites `ITEMMAST.xlsx` in Google Drive.
+1. Client updates the selected workbook in Google Drive or replaces it with a new upload.
 2. `POST /api/sync/trigger` acquires a per-company sync lock.
 3. Backend resolves the target file (stored ID, else auto-discovery — see §6).
 4. By default, compares Drive `md5Checksum` with stored `google_drive_md5`. If equal and
@@ -114,7 +114,7 @@ flowchart TD
 ### Intended day-to-day operation
 
 ```
-[1] Staff member updates ITEMMAST.xlsx on a PC
+[1] Staff member updates the selected Excel workbook on a PC
         ↓
 [2] Uploads/replaces the file in Google Drive   (no website involved)
         ↓
@@ -214,34 +214,28 @@ every 7 days (the Testing-mode expiry).
 
 ---
 
-## 6. Automatic File Discovery (No-Website Workflow)
+## 6. Automatic File Replacement (No-Admin Routine)
 
-**Problem solved:** previously the backend stored a single `google_drive_file_id`. If the
-client deleted the old spreadsheet and uploaded a new one — even with an identical filename —
-Drive assigns a **new file ID**. The backend kept requesting the deleted ID, so the app
-silently kept serving the previous catalog and the only remedy was re-selecting the file in
-the website.
+The admin panel stores the selected Google Drive **file ID**, not only its filename. When a
+client trashes that file and uploads its replacement, Drive assigns a new ID. Google Drive can
+still return metadata for a trashed file, so the backend checks the `trashed` field explicitly
+instead of treating a successful metadata response as proof the file is active.
 
-**Solution:** `findTargetSpreadsheet()` (`backend/src/lib/google-drive.ts`) plus auto-detection
-in `backend/src/app/api/sync/trigger/route.ts`:
+On the app's manual **SYNC DATABASE** action, the backend:
 
-1. Try the stored `google_drive_file_id` (cheap metadata probe).
-2. If that probe fails (file deleted/replaced/moved), fall back to auto-discovery:
-   * list all non-trashed `.xlsx` files;
-   * prefer an exact, case-insensitive `itemmast.xlsx` match;
-   * among matches, choose the most recently modified;
-   * if no exact match and only one `.xlsx` exists, use it;
-   * otherwise use the most recently modified `.xlsx`.
-3. Persist the newly resolved ID/name into config so subsequent syncs are cheap.
+1. Checks the selected file ID and its `trashed` status.
+2. If that file is active, reparses it as usual. If it was trashed or deleted, lists all active
+   Excel workbooks in Drive, following every page of results.
+3. Automatically selects and saves the new file ID/name only when exactly one active Excel
+   workbook exists. The filename can be `itemmast_testing.xlsx`, `itemmast.xlsx`, or another
+   `.xlsx` name; it does not need to match a hard-coded name.
+4. Stops with a clear error and preserves the current catalog when there are zero or multiple
+   active workbooks. The admin panel is then needed to restore/select the source.
 
-`getDriveFileMetadata(company, fileId?)` and `downloadDriveFile(company, fileId?)` now accept
-an optional ID override so the resolved file can be used without mutating stored state first.
-
-### Operational rule for the client
-
-Keep **one** `.xlsx` in the connected Drive account, and name it `ITEMMAST.xlsx`. Under that
-constraint auto-discovery is deterministic. If several spreadsheets must coexist, name the
-authoritative one `ITEMMAST.xlsx` — the newest such file wins.
+The admin panel is still used for initial Drive connection and first file selection. After that,
+the client can replace the single workbook and staff can sync from the app. Automatic background
+checks only download the already-published catalog; use **SYNC DATABASE** after a Drive upload to
+reparse and publish the new workbook.
 
 ---
 
@@ -579,12 +573,14 @@ memory-constrained workstation, failing the build with
   still skip the Drive step.
 
 ### C3 — Automatic spreadsheet discovery
-* **Files:** `backend/src/lib/google-drive.ts` (new `findTargetSpreadsheet()`; optional
-  `fileId` override on `getDriveFileMetadata()` and `downloadDriveFile()`),
+* **Files:** `backend/src/lib/google-drive.ts` (strict single-active-workbook discovery;
+  optional `fileId` override on `getDriveFileMetadata()` and `downloadDriveFile()`),
   `backend/src/app/api/sync/trigger/route.ts` (fallback resolution + persistence).
 * **Why:** deleting and re-uploading the spreadsheet produced a new Drive file ID, so the
   stored ID went stale and the app kept serving deleted data.
-* **Behaviour:** see §6.
+* **Behaviour:** when the saved Drive file is deleted or trashed, the backend adopts a new
+  workbook only when exactly one active `.xlsx` workbook is present, regardless of its name;
+  see §6.
 
 ### C4 — Richer sync-trigger diagnostics
 * **File:** `backend/src/app/api/sync/trigger/route.ts`.
@@ -688,7 +684,7 @@ npm test            # 82+ assertions across 6 scripts
 ```
 
 ### Manual end-to-end (the definitive check)
-1. **Bootstrap once:** admin panel → connect Drive → select `ITEMMAST.xlsx` → Sync Now.
+1. **Bootstrap once:** admin panel → connect Drive → select the client's workbook → Sync Now.
 2. **Upgrade path:** install the new APK **over** the old one (do not uninstall) → Sync →
    catalog count must match the spreadsheet row count. This exercises the v2 → v3 migration.
 3. **Fresh install:** uninstall → install → login → Sync → same expected count.
