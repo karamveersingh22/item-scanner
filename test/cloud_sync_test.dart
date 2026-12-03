@@ -152,6 +152,13 @@ void main() {
       expect(item.isValid, false);
     });
 
+    test('Category B price matches the workbook values for item 13219', () {
+      expect(
+        DatabaseService.calculatePriceAfterTax('5703.0', '45.0', '18.0'),
+        '3701.25',
+      );
+    });
+
     test('SyncDataResponse correctly parses up_to_date: true with empty items', () {
       final json = {
         'up_to_date': true,

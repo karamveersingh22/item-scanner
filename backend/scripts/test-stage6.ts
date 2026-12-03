@@ -43,6 +43,7 @@
  */
 
 import { NextRequest } from 'next/server';
+import AdmZip from 'adm-zip';
 import { db, SingleCompanyStore } from '../src/lib/db';
 import { POST as loginRoute } from '../src/app/api/auth/login/route';
 import { POST as selectFileRoute } from '../src/app/api/google-drive/select/route';
@@ -379,13 +380,31 @@ async function runStage6Tests() {
       { I_CODE: '000789', ITEM_NAME: 'Leading Zero Item', DESCRIBE: 'Preserved', QUANTITY: '5', RATE: '99', DISC_PER: '0', DISC_B: '0' },
     ]);
     const parsed = parseExcelBuffer(leadingZeroXlsx);
-    const passed = parsed.items.length === 1 && parsed.items[0].i_code === '000789';
+    const numericCodeXlsx = new AdmZip(createMockXlsxBuffer([
+      { I_CODE: '13219.0', ITEM_NAME: 'Numeric Code Item', DESCRIBE: 'Normalized', QUANTITY: '5', RATE: '99', DISC_PER: '0', DISC_B: '0' },
+    ]));
+    const numericCodeSheet = numericCodeXlsx.getEntry('xl/worksheets/sheet1.xml');
+    if (!numericCodeSheet) throw new Error('Mock worksheet missing.');
+    const numericCodeXml = numericCodeSheet.getData().toString('utf8').replace(
+      '<c r="A2" t="inlineStr"><is><t>13219.0</t></is></c>',
+      '<c r="A2"><v>13219.0</v></c>'
+    );
+    numericCodeXlsx.updateFile(
+      'xl/worksheets/sheet1.xml',
+      Buffer.from(numericCodeXml, 'utf8')
+    );
+    const parsedNumericCode = parseExcelBuffer(numericCodeXlsx.toBuffer());
+    const passed =
+      parsed.items.length === 1 &&
+      parsed.items[0].i_code === '000789' &&
+      parsedNumericCode.items.length === 1 &&
+      parsedNumericCode.items[0].i_code === '13219';
     record(
       12,
       'EXCEL_VALIDATION',
-      "Leading zeros in item codes (e.g. '000789') are strictly preserved as strings",
+      "Text item codes preserve leading zeros and numeric integer codes drop a trailing .0",
       passed,
-      `Preserved I_CODE: '${parsed.items[0]?.i_code}'`
+      `Text code: '${parsed.items[0]?.i_code}', numeric code: '${parsedNumericCode.items[0]?.i_code}'`
     );
   } catch (e: any) {
     record(12, 'EXCEL_VALIDATION', 'Leading zeros check', false, e.message);

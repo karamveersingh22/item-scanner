@@ -74,6 +74,14 @@ function decodeXmlEntities(str: string): string {
     .replace(/&apos;/g, "'");
 }
 
+function normalizeItemCode(value: string, cellType: string): string {
+  const trimmed = value.trim();
+  if ((cellType === '' || cellType === 'n') && /^\d+\.0+$/.test(trimmed)) {
+    return trimmed.replace(/\.0+$/, '');
+  }
+  return trimmed;
+}
+
 /**
  * Fast streaming extraction and parsing of OpenXML (.xlsx) files.
  * Mirroring the high-performance Dart isolate implementation from Flutter's excel_import_service.dart.
@@ -168,6 +176,7 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
   while ((rowMatch = rowRegex.exec(sheetXml)) !== null) {
     const rowBody = rowMatch[1] || '';
     const rowData: Record<number, string> = {};
+    const rowCellTypes: Record<number, string> = {};
 
     let cellMatch: RegExpExecArray | null;
     while ((cellMatch = cellRegex.exec(rowBody)) !== null) {
@@ -190,6 +199,7 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
       }
 
       rowData[colIdx] = cellValue.trim();
+      rowCellTypes[colIdx] = cellType;
     }
 
     // Process Header Row
@@ -241,7 +251,8 @@ export function parseExcelBuffer(buffer: Buffer): ParseResult {
 
     // Extract item row
     const rawICode = iCodeCol !== null ? rowData[iCodeCol] || '' : '';
-    const trimmedICode = rawICode.trim();
+    const iCodeCellType = iCodeCol !== null ? rowCellTypes[iCodeCol] || '' : '';
+    const trimmedICode = normalizeItemCode(rawICode, iCodeCellType);
     if (!trimmedICode) {
       // Skip empty row or row without item code
       continue;

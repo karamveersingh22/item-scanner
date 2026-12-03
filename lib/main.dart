@@ -198,9 +198,39 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
         databaseService.getItemCount().then((cnt) {
           if (mounted) setState(() => itemCount = cnt);
         });
+        _refreshVisibleItemAfterSync();
         _loadLastSyncTime();
       }
     });
+  }
+
+  Future<void> _refreshVisibleItemAfterSync() async {
+    final oldCode = item?['I_CODE']?.toString();
+    if (oldCode == null || oldCode.trim().isEmpty) return;
+    final normalizedCode = _normalizeItemCode(oldCode);
+
+    try {
+      final refreshedItem = await databaseService.findItem(normalizedCode);
+      if (!mounted ||
+          _normalizeItemCode(item?['I_CODE']?.toString() ?? '') != normalizedCode) {
+        return;
+      }
+      setState(() {
+        item = refreshedItem;
+        if (refreshedItem == null) {
+          status = 'Item not found in the synchronized catalog: $normalizedCode';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => status = 'Could not refresh item after sync: $e');
+    }
+  }
+
+  String _normalizeItemCode(String code) {
+    final trimmed = code.trim();
+    final numericCode = RegExp(r'^(\d+)\.0+$').firstMatch(trimmed);
+    return numericCode?.group(1) ?? trimmed;
   }
 
   /// Non-blocking background sync on launch.

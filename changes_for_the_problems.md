@@ -2,12 +2,12 @@
 
 ## Latest Summary — Item 13219
 - **Reported values:** Category B, `RATE=5703`, `DISC_B=45`, `TAX_PER=18`; app showed `3367.66`. The current formula should show **3701.25**.
-- **Finding:** Category B selects `DISC_B`, and the calculation is correct for those inputs. The displayed value therefore suggests the app/server catalog has different raw values.
-- **Sync issue:** Manual sync could stop at the Drive MD5 check and reuse the server catalog without rereading Excel. A successful phone sync did not prove that the workbook had been reparsed; re-uploading identical contents may also keep the same MD5.
-- **Fix added locally:** Manual admin and app syncs now send `force_reparse=true`, which bypasses the MD5 shortcut and rebuilds the catalog from Drive. Automatic background checks remain unchanged.
-- **To apply:** Deploy the latest backend, click **Admin → Sync Now**, then **SYNC DATABASE** in the app. A new APK is needed for the app button to force reparsing on future manual syncs; the existing APK can download the catalog after the admin reparse.
-- **Status:** The force-reparse changes are in the workspace and have not been deployed. If the price remains wrong after deploying and syncing, compare the synced `RATE`, `DISC_B`, and `TAX_PER` values for 13219.
-- **Validation:** Backend production build and Flutter analysis passed. The new force-reparse integration check passed; the broader Stage 6 suite had three other failures (tests 2, 15, and 16).
+- **Finding:** The workbook stores `I_CODE` as a numeric cell with value `13219.0`. The backend previously published that code verbatim, while the app searches for `13219`. Also, the screen kept displaying the item object loaded before sync instead of reloading it after the catalog changed.
+- **Calculation:** The app selects `DISC_B` for category B. `5703 × (1 − 45/100) × (1 + 18/100)` rounds to **3701.25**.
+- **Fix added locally:** Numeric whole-number item codes are normalized (`13219.0` → `13219`), the visible item is refreshed after sync, and manual syncs force a Drive reparse. Text item codes and leading zeros remain unchanged.
+- **To apply:** Deploy the latest backend, build/install a new APK, run **Admin → Sync Now**, then **SYNC DATABASE** in the app. A new APK is needed for the screen refresh and updated app-side sync behavior.
+- **Status:** These latest fixes are in the workspace and have not been deployed. After deployment, item 13219 should resolve to the normalized code and display **3701.25** for the supplied values.
+- **Validation:** Backend build, Flutter analysis, numeric-code parser test, and force-reparse integration check passed. The broader Stage 6 suite has three other failures (tests 2, 15, and 16).
 
 ## Problem Summary
 Category B shows correct price only; all other categories show raw `RATE` (discount=0, tax=0). Root cause: `data_version` hash in backend `excel-parser.ts` omitted `DISC_A`–`DISC_N` and `TAX_PER`, so any change to those columns kept the hash identical, devices received `{ up_to_date: true }`, and never re-downloaded the new columns — they remained NULL in SQLite.
