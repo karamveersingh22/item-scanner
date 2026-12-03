@@ -6,9 +6,10 @@
 - The user selected `itemmast_testing` in the admin panel, pressed its Sync button, then pressed **SYNC DATABASE** in the app. The item price then worked.
 - The workbook does not need to be renamed to `ITEMMAST.xlsx`; the selected Drive file is the source of truth.
 - Root cause: incorrect Drive file selection in admin configuration. The Flutter change that surfaces failed refreshes was not the fix for this source-selection issue.
-- Follow-up replacement workflow is implemented locally: when the selected Drive ID is trashed or deleted, manual sync adopts the only active `.xlsx` file, regardless of its name, and saves its new ID. Zero or multiple active workbooks produce an error and leave the prior catalog intact.
-- Validation: Stage 6 passed 31/31; Flutter cloud sync passed 26/26; `flutter analyze` and the Next.js production build passed. The full backend chain reaches an unrelated failure in `test-credential-version.ts` test 4.
-- Not deployed. Backend deployment is required before delete-and-reupload replacement becomes automatic in production. A matching client APK is at `build/app/outputs/flutter-apk/item_scanner_v6.apk`.
+- Follow-up replacement workflow was deployed by the user. Investigation of the reported stale result found that failed syncs intentionally retain the last successful local catalog for offline use, while the result card stayed green and could look like a fresh price. The original replacement lookup also searched the whole connected Drive instead of the selected workbook folder.
+- Local follow-up changes now scope replacement discovery to the selected workbook's Drive folder when available and prominently label cached prices after a failed sync. The folder-scoping change needs backend deployment; the mobile warning is in `build/app/outputs/flutter-apk/item_scanner_v7.apk`.
+- Validation: Stage 6 passed 32/32; Flutter cloud sync passed 26/26; `flutter analyze` and the Next.js production build passed. The full backend chain previously reached an unrelated failure in `test-credential-version.ts` test 4.
+- The previously implemented replacement workflow is deployed. Follow-up folder-scoping is local and needs backend deployment; install v7 to see the stale-price warning after a failed sync.
 
 The earlier handoff below is historical and superseded by this confirmed resolution.
 

@@ -126,6 +126,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   bool loading = true;
   bool syncingDatabase = false;
   String status = 'Initializing...';
+  String? syncWarning;
   int itemCount = 0;
   String lastSyncTime = '';
   Timer? _periodicSyncTimer;
@@ -194,6 +195,14 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     setState(() {
       syncingDatabase = state.isSyncing;
       status = state.message;
+      if (state.isFailed) {
+        final reason = state.lastError?.trim();
+        syncWarning = reason == null || reason.isEmpty
+            ? 'Sync failed. The displayed catalog is from the last successful sync and its prices may be outdated.'
+            : 'Sync failed: $reason. The displayed catalog is from the last successful sync and its prices may be outdated.';
+      } else if (state.isSuccess) {
+        syncWarning = null;
+      }
       if (state.isSuccess) {
         databaseService.getItemCount().then((cnt) {
           if (mounted) setState(() => itemCount = cnt);
@@ -329,6 +338,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             _buildSearchBox(),
             const SizedBox(height: 12),
             _buildButtons(),
+            if (syncWarning != null) ...[
+              const SizedBox(height: 12),
+              _buildStaleCatalogWarning(),
+            ],
             if (item != null) ...[const SizedBox(height: 20), _buildItemCard()]
             else if (_isError && status.toLowerCase().contains('not found')) ...[const SizedBox(height: 16), _buildNotFoundBanner()],
             const SizedBox(height: 30),
@@ -676,6 +689,23 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     ]),
   );
 
+  Widget _buildStaleCatalogWarning() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Colors.amber.withOpacity(0.10),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: Colors.amber.withOpacity(0.35)),
+    ),
+    child: Row(children: [
+      const Icon(Icons.warning_amber_rounded, color: Colors.amber, size: 22),
+      const SizedBox(width: 10),
+      Expanded(child: Text(
+        syncWarning!,
+        style: GoogleFonts.outfit(color: Colors.amber.shade200, fontSize: 12, height: 1.35),
+      )),
+    ]),
+  );
+
   Widget _buildItemCard() => SlideTransition(
     position: _slideAnim,
     child: FadeTransition(
@@ -688,10 +718,30 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
             decoration: BoxDecoration(color: Colors.green.withOpacity(0.08), borderRadius: const BorderRadius.vertical(top: Radius.circular(20)), border: Border(bottom: BorderSide(color: Colors.green.withOpacity(0.12)))),
             child: Row(children: [
-              Container(padding: const EdgeInsets.all(6), decoration: BoxDecoration(color: Colors.green.withOpacity(0.15), borderRadius: BorderRadius.circular(9)), child: Icon(Icons.check_circle_rounded, color: Colors.green.shade400, size: 20)),
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: (syncWarning == null ? Colors.green : Colors.amber).withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  syncWarning == null ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                  color: syncWarning == null ? Colors.green.shade400 : Colors.amber,
+                  size: 20,
+                ),
+              ),
               const SizedBox(width: 10),
-              Text('ITEM FOUND', style: GoogleFonts.outfit(color: Colors.green.shade400, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1)),
-              const Spacer(),
+              Expanded(child: Text(
+                syncWarning == null ? 'ITEM FOUND' : 'SAVED ITEM • SYNC FAILED',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.outfit(
+                  color: syncWarning == null ? Colors.green.shade400 : Colors.amber,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1,
+                ),
+              )),
               Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(color: _kOrange.withOpacity(0.12), borderRadius: BorderRadius.circular(20), border: Border.all(color: _kOrange.withOpacity(0.3))),
                 child: Text('# ${item!['I_CODE'] ?? ''}', style: GoogleFonts.outfit(color: _kOrange, fontSize: 13, fontWeight: FontWeight.w700))),

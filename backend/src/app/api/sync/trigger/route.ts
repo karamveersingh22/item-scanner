@@ -54,6 +54,12 @@ export async function POST(request: NextRequest) {
     if (useStoredFile) {
       try {
         const selectedMetadata = await getDriveFileMetadata(company, targetFileId!);
+        if (!targetFolderId && selectedMetadata.parents?.[0]) {
+          targetFolderId = selectedMetadata.parents[0];
+          await db.updateCompanySyncState(company.id, {
+            google_drive_folder_id: targetFolderId,
+          });
+        }
         if (selectedMetadata.trashed === true) {
           console.info('Selected Drive workbook is in Trash; searching for its active replacement.');
           useStoredFile = false;
@@ -84,7 +90,7 @@ export async function POST(request: NextRequest) {
 
       let target: DriveFileItem | null = null;
       try {
-        target = await findSingleActiveSpreadsheet(company);
+        target = await findSingleActiveSpreadsheet(company, targetFolderId);
       } catch (err: any) {
         console.error('Auto-detect failed:', err.message);
         if (err instanceof AmbiguousDriveWorkbookError) {

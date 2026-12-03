@@ -12,6 +12,7 @@ export interface DriveFileItem {
   id: string;
   name: string;
   mimeType: string;
+  parents?: string[];
   modifiedTime?: string;
   size?: string;
   trashed?: boolean;
@@ -199,13 +200,17 @@ export async function getFreshAccessToken(company: Company): Promise<string> {
 /**
  * List spreadsheets (.xlsx) and folders from the company's connected Google Drive.
  */
-export async function listSpreadsheetsInDrive(company: Company): Promise<DriveFileItem[]> {
+export async function listSpreadsheetsInDrive(company: Company, parentFolderId?: string | null): Promise<DriveFileItem[]> {
   const accessToken = await getFreshAccessToken(company);
 
   // Mock list for testing
   if (accessToken.startsWith('mock-access-token') || process.env.MOCK_GOOGLE_DRIVE === 'true') {
     const configuredMockList = mockDriveSpreadsheetLists.get(company.id);
-    if (configuredMockList) return [...configuredMockList];
+    if (configuredMockList) {
+      return configuredMockList.filter((file) =>
+        !parentFolderId || file.parents?.includes(parentFolderId)
+      );
+    }
 
     return [
       {
@@ -234,8 +239,9 @@ export async function listSpreadsheetsInDrive(company: Company): Promise<DriveFi
 
   // Live Google Drive API call
   // Query for .xlsx mime types or spreadsheets not trashed
-  const query = "trashed = false and (mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or name contains '.xlsx')";
-  const fields = 'nextPageToken,files(id, name, mimeType, modifiedTime, size, trashed)';
+  const folderFilter = parentFolderId ? ` and '${parentFolderId.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' in parents` : '';
+  const query = `trashed = false and (mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' or name contains '.xlsx')${folderFilter}`;
+  const fields = 'nextPageToken,files(id, name, mimeType, parents, modifiedTime, size, trashed)';
   const files: DriveFileItem[] = [];
   let pageToken: string | undefined;
 
@@ -265,8 +271,8 @@ export async function listSpreadsheetsInDrive(company: Company): Promise<DriveFi
  * workflow keeps one active workbook, so adopting a replacement is safe only
  * when exactly one active spreadsheet is present.
  */
-export async function findSingleActiveSpreadsheet(company: Company): Promise<DriveFileItem | null> {
-  const files = (await listSpreadsheetsInDrive(company)).filter((file) => file.trashed !== true);
+export async function findSingleActiveSpreadsheet(company: Company, parentFolderId?: string | null): Promise<DriveFileItem | null> {
+  const files = (await listSpreadsheetsInDrive(company, parentFolderId)).filter((file) => file.trashed !== true);
   if (files.length > 1) throw new AmbiguousDriveWorkbookError(files.length);
   return files[0] ?? null;
 }
@@ -281,6 +287,7 @@ interface MockDriveFileData {
   size?: number;
   trashed?: boolean;
   deleted?: boolean;
+  parents?: string[];
 }
 
 const mockDriveFiles = new Map<string, MockDriveFileData>();
@@ -315,6 +322,7 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
   size?: string;
   md5Checksum?: string;
   trashed?: boolean;
+  parents?: string[];
 }> {
   const targetFileId = fileId || company.google_drive_file_id;
   if (!targetFileId) {
@@ -333,6 +341,7 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
         size: mock.size ? String(mock.size) : String(mock.buffer.length),
         md5Checksum: mock.md5Checksum || crypto.createHash('md5').update(mock.buffer).digest('hex'),
         trashed: mock.trashed ?? false,
+        parents: mock.parents,
       };
     }
     return {
@@ -343,7 +352,7 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
     };
   }
 
-  const fields = 'id,name,mimeType,modifiedTime,size,md5Checksum,trashed';
+  const fields = 'id,name,mimeType,parents,modifiedTime,size,md5Checksum,trashed';
   const url = `https://www.googleapis.com/drive/v3/files/${targetFileId}?fields=${encodeURIComponent(fields)}`;
 
   const response = await fetch(url, {
@@ -361,6 +370,7 @@ export async function getDriveFileMetadata(company: Company, fileId?: string): P
     size: data.size,
     md5Checksum: data.md5Checksum,
     trashed: data.trashed === true,
+    parents: data.parents,
   };
 }
 

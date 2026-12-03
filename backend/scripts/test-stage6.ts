@@ -1137,6 +1137,67 @@ async function runStage6Tests() {
     record(31, 'DRIVE_AUTH', 'Missing replacement workbook check', false, e.message);
   }
 
+  // 32. Replacement discovery is scoped to the selected workbook's Drive folder.
+  try {
+    const oldFileId = 'drive-file-trashed-folder-scope-test';
+    const replacementFileId = 'replacement-in-client-folder';
+    const unrelatedFileId = 'unrelated-workbook-in-another-folder';
+    const replacementBuffer = createMockXlsxBuffer([
+      { I_CODE: '13219', ITEM_NAME: 'ONE PC SEAT EUROPA 105 W ROK', QUANTITY: '29', RATE: '3367.66', DISC_PER: '0', DISC_B: '45' },
+    ]);
+    await db.updateCompanySyncState(companyId, {
+      google_drive_file_id: oldFileId,
+      google_drive_file_name: 'previous.xlsx',
+      google_drive_folder_id: null,
+    });
+    setMockDriveFileById(oldFileId, {
+      buffer: Buffer.from('trashed old workbook'),
+      trashed: true,
+      parents: ['client-item-master-folder'],
+    });
+    setMockDriveFileById(replacementFileId, { buffer: replacementBuffer });
+    setMockDriveFileById(unrelatedFileId, {
+      buffer: createMockXlsxBuffer([{ I_CODE: '99999', ITEM_NAME: 'Unrelated', RATE: '1' }]),
+    });
+    setMockDriveSpreadsheetList(companyId, [
+      {
+        id: replacementFileId,
+        name: 'new_prices.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        parents: ['client-item-master-folder'],
+      },
+      {
+        id: unrelatedFileId,
+        name: 'other_department.xlsx',
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        parents: ['another-folder'],
+      },
+    ]);
+
+    const res = await triggerSyncRoute(createJsonRequest(
+      '/api/sync/trigger?force_reparse=true', 'POST', undefined, token
+    ));
+    const json = await res.json();
+    const updatedCompany = await db.getCompany();
+    const catalog = await db.getCompanyItems(companyId, { limit: 10 });
+    const passed =
+      res.status === 200 &&
+      json.success === true &&
+      updatedCompany.google_drive_file_id === replacementFileId &&
+      updatedCompany.google_drive_folder_id === 'client-item-master-folder' &&
+      catalog.items.some((item) => item.i_code === '13219' && item.rate === '3367.66');
+
+    record(
+      32,
+      'DRIVE_AUTH',
+      'Replacement discovery ignores unrelated workbooks outside the selected folder',
+      passed,
+      `Status: ${res.status}, selected: ${updatedCompany.google_drive_file_name}/${updatedCompany.google_drive_file_id}, folder: ${updatedCompany.google_drive_folder_id}`
+    );
+  } catch (e: any) {
+    record(32, 'DRIVE_AUTH', 'Drive replacement folder scope check', false, e.message);
+  }
+
   // -------------------------------------------------------------------------
   // Summary
   // -------------------------------------------------------------------------

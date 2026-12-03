@@ -201,8 +201,8 @@ Both:
 | Permissions | Strictly read-only; the backend cannot modify client files |
 | Token storage | AES-256-GCM ciphertext, format `iv:authTag:data` (hex), keyed by `ENCRYPTION_KEY` |
 | CSRF protection | OAuth `state` = `base64url({company_id,timestamp,nonce}) + "." + HMAC-SHA256`, 15-minute expiry |
-| File listing | `trashed = false and (mimeType = '...sheet' or name contains '.xlsx')`, `pageSize=50` |
-| Folder support | **None.** There is no `'<folderId>' in parents` clause anywhere — any folder works |
+| File listing | `trashed = false and (mimeType = '...sheet' or name contains '.xlsx')`, paged at 1000 results |
+| Folder support | Initial selection records the workbook's parent; automatic replacement is scoped to that folder when known |
 
 ### OAuth publishing status
 
@@ -224,13 +224,16 @@ instead of treating a successful metadata response as proof the file is active.
 On the app's manual **SYNC DATABASE** action, the backend:
 
 1. Checks the selected file ID and its `trashed` status.
-2. If that file is active, reparses it as usual. If it was trashed or deleted, lists all active
-   Excel workbooks in Drive, following every page of results.
+2. If that file is active, reparses it as usual. If it was trashed or deleted, lists active
+   Excel workbooks in the selected file's parent folder when known, following every page.
 3. Automatically selects and saves the new file ID/name only when exactly one active Excel
    workbook exists. The filename can be `itemmast_testing.xlsx`, `itemmast.xlsx`, or another
    `.xlsx` name; it does not need to match a hard-coded name.
 4. Stops with a clear error and preserves the current catalog when there are zero or multiple
-   active workbooks. The admin panel is then needed to restore/select the source.
+   active workbooks in that folder. The admin panel is then needed to restore/select the source.
+
+If a manual refresh fails, the mobile app keeps its last successful local catalog for offline
+use. It now displays a warning beside the result so staff can see that its prices may be stale.
 
 The admin panel is still used for initial Drive connection and first file selection. After that,
 the client can replace the single workbook and staff can sync from the app. Automatic background
@@ -780,7 +783,7 @@ choosing **Replace existing**.
 8. **Drive access is read-only.** Never widen scopes or add write operations.
 9. **Preserve `I_CODE` as a string.** Leading zeros are meaningful.
 10. **Duplicate `I_CODE` must abort the entire sync**, never silently de-duplicate.
-11. **Do not rely on a Drive folder.** No folder scoping exists anywhere in the codebase.
+11. **Keep replacement uploads in the selected Drive folder.** Folder-scoped auto-detection uses the saved parent folder when available.
 12. **Bump `ADMIN_CREDENTIALS_VERSION` on every credential change**, or the change is ignored.
 13. **Update this document in the same commit as any behavioural change.**
 

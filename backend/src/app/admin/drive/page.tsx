@@ -14,6 +14,7 @@ interface DriveFile {
   id: string;
   name: string;
   mimeType: string;
+  parents?: string[];
   modifiedTime?: string;
   size?: string;
 }
@@ -23,6 +24,7 @@ export default function GoogleDrivePage() {
   const [files, setFiles] = useState<DriveFile[]>([]);
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -50,6 +52,7 @@ export default function GoogleDrivePage() {
           setStatus(json.data);
           setSelectedFileId(json.data.file_id);
           setSelectedFileName(json.data.file_name);
+          setSelectedFolderId(json.data.folder_id);
         }
       }
     } catch {
@@ -132,6 +135,7 @@ export default function GoogleDrivePage() {
         body: JSON.stringify({
           file_id: selectedFileId,
           file_name: selectedFileName,
+          folder_id: selectedFolderId,
         }),
       });
 
@@ -382,6 +386,7 @@ export default function GoogleDrivePage() {
                     onClick={() => {
                       setSelectedFileId(file.id);
                       setSelectedFileName(file.name);
+                      setSelectedFolderId(file.parents?.[0] ?? null);
                     }}
                     className={`p-3.5 rounded-xl border cursor-pointer flex items-center justify-between transition ${
                       isSelected
