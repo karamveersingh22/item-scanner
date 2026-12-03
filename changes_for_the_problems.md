@@ -1,25 +1,27 @@
 # Changes Log — Item Scanner Price Sync Bug
 
-## Resolution Confirmed — Item 13219
+## Resolution Confirmed — Wrong Source Workbook for Item 13219
 
-- The admin panel had a different Google Drive workbook selected. The app sync uses the file selected in the admin panel, so it was downloading the wrong catalog even though `itemmast_testing.xlsx` was present in Drive.
+- The admin panel had a different Google Drive workbook selected. The app sync used the selected file ID, so it read the wrong catalog even though `itemmast_testing.xlsx` was present in Drive.
 - The user selected `itemmast_testing` in the admin panel, pressed its Sync button, then pressed **SYNC DATABASE** in the app. The item price then worked.
 - The workbook does not need to be renamed to `ITEMMAST.xlsx`; the selected Drive file is the source of truth.
 - Root cause: incorrect Drive file selection in admin configuration. The Flutter change that surfaces failed refreshes was not the fix for this source-selection issue.
-- Follow-up replacement workflow was deployed by the user. Investigation of the reported stale result found that failed syncs intentionally retain the last successful local catalog for offline use, while the result card stayed green and could look like a fresh price. The original replacement lookup also searched the whole connected Drive instead of the selected workbook folder.
-- Local follow-up changes now scope replacement discovery to the selected workbook's Drive folder when available and prominently label cached prices after a failed sync. The folder-scoping change needs backend deployment; the mobile warning is in `build/app/outputs/flutter-apk/item_scanner_v7.apk`.
-- Validation: Stage 6 passed 32/32; Flutter cloud sync passed 26/26; `flutter analyze` and the Next.js production build passed. The full backend chain previously reached an unrelated failure in `test-credential-version.ts` test 4.
-- The previously implemented replacement workflow is deployed. Follow-up folder-scoping is local and needs backend deployment; install v7 to see the stale-price warning after a failed sync.
+- The client later tested delete-and-reupload and saw very old prices remain. This was the last successful catalog retained by the backend and phone for atomicity/offline lookup after a sync failure; the phone did not necessarily download those rows from the current Drive contents. Before v7, the result card stayed green, so cached prices could be mistaken for refreshed prices.
+- A second replacement issue was that auto-discovery searched the entire connected Drive, so unrelated workbooks could make it ambiguous. Replacement discovery now uses the selected workbook's parent folder and adopts a replacement only when exactly one active `.xlsx` file is present there.
+- The app now marks a retained result **SAVED ITEM • SYNC FAILED** and shows that its price may be outdated. It keeps the last successful local catalog available for offline use; staff should not treat it as confirmed current pricing until a sync succeeds.
+- Normal workflow: client uploads the new workbook to the same Drive folder and trashes the old upload, leaving one active `.xlsx`; staff press **SYNC DATABASE** in the app. They do not need to change the Admin selection or press the Admin sync button for each upload. Admin is needed for initial setup or to resolve a Drive/folder ambiguity.
+- The client deployed the updated backend, installed v7, tested the flow, and confirmed it works.
+- Validation: Stage 6 passed 32/32; Flutter cloud sync passed 26/26; `flutter analyze` and the Next.js production build passed. The broader `npm test` run previously had an unrelated credential-version test 4 failure (actual version `v3`, expected `v2`); it is not a sync test.
 
 The earlier handoff below is historical and superseded by this confirmed resolution.
 
-## Earlier Coding-Agent Handoff — Item 13219 (Superseded)
+## Earlier Coding-Agent Handoff — Item 13219 (Superseded by Confirmed Resolution Above)
 
-### Problem and confirmed workbook data
-- Client reports the app shows **3367.66** for item `13219`, category B.
-- The supplied workbook row has `RATE=5703`, `DISC_B=45`, and `TAX_PER=18`. The app formula should calculate `5703 × 0.55 × 1.18 = 3701.25`.
-- Parsing the workspace copy with the backend parser originally produced `I_CODE="13219.0"` because the Excel cell is numeric. It produced `RATE="5703.0"`, `DISC_B="45.0"`, and `TAX_PER="18.0"`. After the local parser change, it produces `I_CODE="13219"` and the same pricing fields.
-- The calculation implementation and Category B mapping were reviewed; neither explains `3367.66` when given those three pricing inputs.
+### Earlier mistaken comparison
+- An early investigation compared the app result **3367.66** for item `13219`, category B, against a different workspace workbook that contained `RATE=5703`, `DISC_B=45`, and `TAX_PER=18` (which calculates to `3701.25`).
+- That workbook was not the exact `itemmast_testing` file the user identified as the intended source. The comparison was therefore invalid and led to unnecessary suspicion of parsing and price calculation.
+- The confirmed cause was that the Admin panel had another Drive file selected. After selecting `itemmast_testing` and syncing, the app showed **3367.66**, which the user confirmed was the correct result.
+- Numeric item-code normalization and refreshing the visible row after successful sync are useful safeguards, but they were not the fix for this particular wrong-price report.
 
 ### Attempts made and what they were intended to fix
 1. **Force Drive reparse:** Added `force_reparse=true` support in `backend/src/app/api/sync/trigger/route.ts`; the admin page and app manual sync send it. Intended to prevent the unchanged-MD5 optimization from reusing a stale server catalog.
@@ -27,18 +29,17 @@ The earlier handoff below is historical and superseded by this confirmed resolut
 3. **Refresh the visible item after sync:** In `lib/main.dart`, re-query the currently displayed item after successful catalog publication. Intended to avoid showing an in-memory pre-sync item.
 4. **Build a new production APK:** Built with `--dart-define=BACKEND_BASE_URL=https://itemscanner.vercel.app` to include the app-side sync and refresh changes.
 
-### Result and status
-- The user reports that the problem is still not working after deployment/sync attempts. **Do not treat the above changes as a confirmed fix.**
-- It is unconfirmed whether the latest backend parser normalization was deployed after it was added, and whether the newly built APK was installed. Earlier, the user confirmed deployment of the force-reparse changes and synced from both the admin portal and app, but still saw `3367.66`.
-- The latest APK was generated at `build/app/outputs/flutter-apk/app-release.apk`.
+### Historical status at that time
+- At the time this earlier handoff was written, the source-file selection had not yet been checked, so those attempts were not confirmed to fix the report.
+- The confirmed resolution and later automated replacement workflow are documented at the top of this file; use that current resolution instead of this historical status.
 
-### Next agent: diagnose before changing the formula
+### Earlier diagnostic checklist (superseded by the confirmed resolution above)
 - Verify the exact deployed backend revision and APK installed on the phone.
 - Capture item `13219`'s actual raw fields at each boundary: parsed Drive catalog/API response, phone SQLite row, and values passed into `calculatePriceAfterTax`: `I_CODE`, `RATE`, `DISC_B`, `TAX_PER`.
 - Confirm the selected category is B and the app is looking up normalized `I_CODE="13219"`.
 - Use those values to locate the fault: wrong API fields means backend/file parsing or wrong Drive file; correct API but wrong SQLite means mobile sync/storage; correct SQLite inputs but wrong display means app runtime/UI. Do not rely on a “sync successful” message alone.
 
-### Validation already run
+### Validation recorded in that earlier handoff (historical)
 - Backend production build, `flutter analyze`, the numeric-code parser test, the force-reparse integration check, and a focused Category B price test passed.
 - The broader Stage 6 suite reported 3 failures (tests 2, 15, and 16); tests 12 and 19, covering numeric-code normalization and force reparse, passed.
 

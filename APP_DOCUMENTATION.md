@@ -216,29 +216,45 @@ every 7 days (the Testing-mode expiry).
 
 ## 6. Automatic File Replacement (No-Admin Routine)
 
-The admin panel stores the selected Google Drive **file ID**, not only its filename. When a
-client trashes that file and uploads its replacement, Drive assigns a new ID. Google Drive can
-still return metadata for a trashed file, so the backend checks the `trashed` field explicitly
-instead of treating a successful metadata response as proof the file is active.
+The admin panel stores the selected Google Drive **file ID**, filename, and (when available)
+the workbook's parent folder ID. A Drive file ID identifies one specific upload; replacing a
+file by trashing it and uploading another creates a different ID, even if the new upload uses
+the same filename. Google Drive can still return metadata for a trashed file, so the backend
+checks the `trashed` field explicitly instead of treating a successful metadata response as
+proof the file is active.
 
 On the app's manual **SYNC DATABASE** action, the backend:
 
 1. Checks the selected file ID and its `trashed` status.
 2. If that file is active, reparses it as usual. If it was trashed or deleted, lists active
-   Excel workbooks in the selected file's parent folder when known, following every page.
-3. Automatically selects and saves the new file ID/name only when exactly one active Excel
-   workbook exists. The filename can be `itemmast_testing.xlsx`, `itemmast.xlsx`, or another
-   `.xlsx` name; it does not need to match a hard-coded name.
-4. Stops with a clear error and preserves the current catalog when there are zero or multiple
-   active workbooks in that folder. The admin panel is then needed to restore/select the source.
+   Excel workbooks in the selected workbook's parent folder, following every page of results.
+   The admin selection screen saves the parent folder; for older configurations the backend
+   also learns it from the selected file's Drive metadata when available.
+3. Automatically selects and saves the replacement's file ID and name only when exactly one
+   active `.xlsx` workbook exists in that folder. The filename can be `itemmast_testing.xlsx`,
+   `itemmast.xlsx`, or another name; it is not hard-coded.
+4. Stops with a clear error if no active workbook or more than one active workbook is found in
+   that folder. The admin panel is then needed to select the intended source or resolve the
+   Drive setup.
 
-If a manual refresh fails, the mobile app keeps its last successful local catalog for offline
-use. It now displays a warning beside the result so staff can see that its prices may be stale.
+### Why an old price can still appear after a failed sync
+
+The sync is atomic: a failed Drive lookup, invalid workbook, or download error does not erase the
+last successfully published server catalog. The phone also keeps its last successfully
+downloaded SQLite catalog so lookups can work offline. Therefore, seeing an item after a failed
+sync does **not** prove that the replacement workbook was read. Before the app update, the old
+result card remained green and could look current even though the sync status had failed.
+
+The current app labels the retained result **SAVED ITEM • SYNC FAILED** and shows a warning
+that its price may be outdated. This keeps offline lookup available while making a failed
+refresh visible. Staff should treat the price as unconfirmed until sync succeeds.
 
 The admin panel is still used for initial Drive connection and first file selection. After that,
-the client can replace the single workbook and staff can sync from the app. Automatic background
-checks only download the already-published catalog; use **SYNC DATABASE** after a Drive upload to
-reparse and publish the new workbook.
+the client can replace the workbook in the same Drive folder and staff can sync from the app.
+After upload, keep exactly one active `.xlsx` workbook in that folder, then use **SYNC DATABASE**.
+Do not change the admin selection or press its sync button for the normal replacement flow.
+Automatic background checks only download the already-published catalog; they do not inspect
+Drive for a replacement.
 
 ---
 
@@ -582,8 +598,8 @@ memory-constrained workstation, failing the build with
 * **Why:** deleting and re-uploading the spreadsheet produced a new Drive file ID, so the
   stored ID went stale and the app kept serving deleted data.
 * **Behaviour:** when the saved Drive file is deleted or trashed, the backend adopts a new
-  workbook only when exactly one active `.xlsx` workbook is present, regardless of its name;
-  see §6.
+  workbook only when exactly one active `.xlsx` workbook is present in the selected folder,
+  regardless of its name; see §6.
 
 ### C4 — Richer sync-trigger diagnostics
 * **File:** `backend/src/app/api/sync/trigger/route.ts`.
@@ -608,6 +624,18 @@ memory-constrained workstation, failing the build with
 ### C7 — Sync integrity fixes
 * **Files:** `lib/services/cloud_sync_service.dart`, `lib/services/database_service.dart`.
 * **Behaviour:** see §16.
+
+### C8 — Reliable replacement-folder lookup and stale-price warning
+* **Files:** `backend/src/lib/google-drive.ts`, `backend/src/app/api/sync/trigger/route.ts`,
+  `backend/src/app/admin/drive/page.tsx`, `lib/main.dart`.
+* **Why:** replacement lookup originally searched the whole connected Drive. Unrelated Excel
+  files could make discovery ambiguous. When discovery failed—or Drive had no active workbook—
+  the phone correctly retained its last successful catalog for offline use, but the old green
+  item card could make that cached price look freshly synchronized.
+* **Behaviour:** the admin selection stores the workbook's parent folder and replacement
+  discovery is scoped to it. After a failed sync, the app keeps offline data but labels the
+  result as saved/stale and displays the sync failure warning. A success clears the warning.
+  The client confirmed that the updated backend and v7 app work together.
 
 ---
 
@@ -680,8 +708,9 @@ change. Schema, parser, model, hash and device schema must move together.
 ### Static and automated
 ```bash
 flutter analyze     # expect: No issues found!
-flutter test        # 30 tests: models, auth, sync, atomicity, 10k/50k/100k benchmarks
+flutter test --no-pub --reporter expanded test/cloud_sync_test.dart  # 26 sync tests
 cd backend
+npm run test:stage6 # 32 backend sync tests
 npm run build       # 26 routes, zero TypeScript errors
 npm test            # 82+ assertions across 6 scripts
 ```
@@ -691,17 +720,21 @@ npm test            # 82+ assertions across 6 scripts
 2. **Upgrade path:** install the new APK **over** the old one (do not uninstall) → Sync →
    catalog count must match the spreadsheet row count. This exercises the v2 → v3 migration.
 3. **Fresh install:** uninstall → install → login → Sync → same expected count.
-4. **Daily flow, no website:** edit the spreadsheet locally → upload/replace in Drive → on the
-   phone tap `SYNC DATABASE` → expected value visible. Confirm on a second device that did
-   *not* sync that it still shows the previous value.
-5. **Auto-discovery:** delete the Drive spreadsheet, upload a new one, tap `SYNC DATABASE` →
-   new data must appear without visiting the website.
-6. **Pricing:** open an item → confirm default `Category B`; switch through several categories
+4. **Daily flow, no admin changes:** upload the replacement workbook to the same Drive folder,
+   move the previous upload to Trash so only one active `.xlsx` remains, then tap `SYNC DATABASE`
+   in the app. Confirm sync success, item count, and a known price from the replacement workbook.
+5. **Auto-discovery:** with the original selected file ID unchanged in Admin, trash that file,
+   upload a valid workbook with a different name in the same folder, and tap `SYNC DATABASE`.
+   Confirm the new workbook name/file is selected and its catalog values appear on the phone.
+6. **Failed sync / stale data:** when safe to do so, temporarily leave no active workbook in the
+   selected folder and tap `SYNC DATABASE`. The app must show a failure and an outdated-price
+   warning while retaining the last good local catalog. Restore the workbook afterward.
+7. **Pricing:** open an item → confirm default `Category B`; switch through several categories
    and verify against hand-computed
    `RATE × (100 − DISC_X)/100 × (100 + TAX_PER)/100`.
-7. **Offline:** enable airplane mode → search and scan must still work; relaunch offline must
+8. **Offline:** enable airplane mode → search and scan must still work; relaunch offline must
    reach the home screen using the cached profile.
-8. **Atomicity:** put a duplicate `I_CODE` in the spreadsheet → Sync → expect a `400` naming
+9. **Atomicity:** put a duplicate `I_CODE` in the spreadsheet → Sync → expect a `400` naming
    the duplicate and confirmation that the previously cached catalog is still fully searchable.
 
 ---
