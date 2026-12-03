@@ -27,6 +27,8 @@ export async function POST(request: NextRequest) {
 
     const { company } = auth;
     authenticatedCompanyId = company.id;
+    const forceReparse =
+      request.nextUrl.searchParams.get('force_reparse') === 'true';
 
     // 1. Verify Google Drive is connected
     if (!company.google_refresh_token) {
@@ -141,6 +143,7 @@ export async function POST(request: NextRequest) {
         remoteMetadata = await getDriveFileMetadata(company, targetFileId);
       }
       if (
+        !forceReparse &&
         !schemaUpgradeNeeded &&
         remoteMetadata?.md5Checksum &&
         company.google_drive_md5 &&

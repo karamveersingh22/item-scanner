@@ -29,7 +29,7 @@
  * 18. Versioned catalog blob (catalog-v<version>.json.gz) survives cold-start re-instantiation.
  *
  * Optimization & Stage 7 Preparedness:
- * 19. Drive MD5 unchanged -> no download/reprocessing (returns unchanged: true).
+ * 19. Drive MD5 unchanged -> no reprocessing unless force_reparse=true.
  * 20. Drive MD5 changed -> synchronization occurs and updates Drive MD5.
  * 21. Different Drive MD5 but identical normalized catalog -> sync succeeds while data_version remains identical.
  * 22. Catalog data_version is independent from Drive MD5 (content changes update data_version).
@@ -594,19 +594,32 @@ async function runStage6Tests() {
     const res2 = await triggerSyncRoute(req2);
     const json2 = await res2.json();
 
+    const forcedReq = createJsonRequest(
+      '/api/sync/trigger?force_reparse=true',
+      'POST',
+      undefined,
+      token
+    );
+    const forcedRes = await triggerSyncRoute(forcedReq);
+    const forcedJson = await forcedRes.json();
+
     const passed =
       res2.status === 200 &&
       json2.success === true &&
       json2.data.unchanged === true &&
       json2.data.google_drive_md5 === stableDriveMd5 &&
-      json2.data.data_version === stableCatalogVersion;
+      json2.data.data_version === stableCatalogVersion &&
+      forcedRes.status === 200 &&
+      forcedJson.success === true &&
+      forcedJson.data.unchanged !== true &&
+      forcedJson.data.item_count === 1;
 
     record(
       19,
       'OPTIMIZATION',
-      'Drive MD5 unchanged -> no download/reprocessing (returns unchanged: true)',
+      'Unchanged Drive MD5 skips by default but force_reparse rebuilds the catalog',
       passed,
-      `Unchanged: ${json2.data?.unchanged}, Drive MD5: ${json2.data?.google_drive_md5}`
+      `Default unchanged: ${json2.data?.unchanged}, forced unchanged: ${forcedJson.data?.unchanged}`
     );
   } catch (e: any) {
     record(19, 'OPTIMIZATION', 'No-change optimization check', false, e.message);

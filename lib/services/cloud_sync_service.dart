@@ -132,7 +132,7 @@ class CloudSyncService {
           status: SyncStatusState.checking,
           message: 'Syncing Google Drive to cloud...',
         );
-        await _apiService.triggerSync(token: token);
+        await _apiService.triggerSync(token: token, forceReparse: true);
       } on ApiException catch (e) {
         if (e.statusCode == 409) {
           debugPrint('[CloudSyncService] Server sync already in progress, proceeding to fetch');

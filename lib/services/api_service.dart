@@ -326,10 +326,13 @@ class ApiService {
   /// Called by App's SYNC DATABASE button before fetching data, so client only needs Drive.
   Future<void> triggerSync({
     required String token,
+    bool forceReparse = false,
     String? overrideBaseUrl,
   }) async {
     final base = overrideBaseUrl ?? await getBaseUrl();
-    final uri = Uri.parse('$base/api/sync/trigger');
+    final uri = Uri.parse('$base/api/sync/trigger').replace(
+      queryParameters: forceReparse ? const {'force_reparse': 'true'} : null,
+    );
 
     try {
       _ensureNetworkAllowed();

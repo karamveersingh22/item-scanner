@@ -85,8 +85,9 @@ flowchart TD
 1. Client uploads/overwrites `ITEMMAST.xlsx` in Google Drive.
 2. `POST /api/sync/trigger` acquires a per-company sync lock.
 3. Backend resolves the target file (stored ID, else auto-discovery — see §6).
-4. Optimisation: compares Drive `md5Checksum` with stored `google_drive_md5`. If equal and
-   `item_count > 0`, returns `{ unchanged: true }` without downloading.
+4. By default, compares Drive `md5Checksum` with stored `google_drive_md5`. If equal and
+   `item_count > 0`, returns `{ unchanged: true }` without downloading. Manual syncs pass
+   `force_reparse=true` to bypass this check and rebuild the catalog from the current workbook.
 5. Downloads the `.xlsx` binary, streams it through the OpenXML parser (`adm-zip`).
 6. Validates mandatory headers, rejects duplicate `I_CODE`, extracts `DISC_A`…`DISC_N` and
    `TAX_PER`.
@@ -250,13 +251,14 @@ authoritative one `ITEMMAST.xlsx` — the newest such file wins.
 
 | Path | Endpoint | Purpose |
 | :--- | :--- | :--- |
-| Manual (app) | `POST /api/sync/trigger` then `GET /api/sync/data` | Full Drive → Blob → device |
+| Manual (app) | `POST /api/sync/trigger?force_reparse=true` then `GET /api/sync/data` | Force Drive → Blob → device |
 | Automatic (app) | `GET /api/sync/data` only | Device refresh without re-reading Drive |
-| Admin panel | `POST /api/sync/trigger` | Operator-triggered publish |
+| Admin panel | `POST /api/sync/trigger?force_reparse=true` | Force operator-triggered publish |
 
-`lib/services/cloud_sync_service.dart:135` calls `_apiService.triggerSync(token: token)` when
-`force: true` (i.e. the `[SYNC DATABASE]` button), so a single button performs Drive → Blob →
-device. Automatic/foreground syncs use `force: false` and skip the Drive step.
+`lib/services/cloud_sync_service.dart:135` calls `_apiService.triggerSync(token: token,
+forceReparse: true)` when `force: true` (i.e. the `[SYNC DATABASE]` button), so a single button
+reparses Drive and performs Drive → Blob → device. Automatic/foreground syncs use `force: false`
+and skip the Drive step.
 
 ### Concurrency, locking and retries
 
@@ -458,8 +460,8 @@ Public pages: `/`, `/privacy`, `/admin/login`, `/admin`, `/admin/drive`, `/admin
 `/admin/profile`, `/admin/credentials`.
 
 ### Notable responses
-* `POST /api/sync/trigger` → `{ success, data: { message, item_count, data_version, duration_ms } }`
-  or `{ unchanged: true }` when the Drive MD5 is unchanged.
+* `POST /api/sync/trigger?force_reparse=true` always downloads and reparses the selected workbook.
+  Without that query parameter, it may return `{ unchanged: true }` when the Drive MD5 is unchanged.
 * `409` — a sync is already running.
 * `400` — Drive not connected, no spreadsheet found, or spreadsheet validation failure.
 * `401` — missing/expired JWT, **or** Google Drive authorisation expired

@@ -69,7 +69,7 @@ export default function SyncStatusPage() {
     setSyncErrorMsg(null);
 
     try {
-      const res = await fetch('/api/sync/trigger', { method: 'POST' });
+      const res = await fetch('/api/sync/trigger?force_reparse=true', { method: 'POST' });
       const json = await res.json();
 
       if (res.ok && json.success) {
