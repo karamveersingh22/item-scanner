@@ -1,131 +1,81 @@
 import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify } from 'jose';
 import { Company, CompanyJWTPayload } from './types';
-import { db } from './db';
+import { collection, ensureOwner, getCompany, type AppRole, type AppUser } from './mongo-store';
 
-const BCRYPT_ROUNDS = 12;
-
+export type AuthUser = { username: string; role: AppRole; company_id: string };
 function getJwtSecret(): Uint8Array {
-  const secret = process.env.JWT_SECRET || 'dev-insecure-secret-key-32-characters-minimum-for-hs256';
-  return new TextEncoder().encode(secret);
-}
-
-/**
- * Hash a plain text password using bcrypt with salt rounds 12.
- */
-export async function hashPassword(plainText: string): Promise<string> {
-  return bcrypt.hash(plainText, BCRYPT_ROUNDS);
-}
-
-/**
- * Verify a plain text password against a stored bcrypt hash.
- */
-export async function verifyPassword(plainText: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plainText, hash);
-}
-
-/**
- * Sign a secure JWT session token for an authenticated company.
- * Default expiration: 7 days.
- */
-export async function signCompanyToken(company: Company): Promise<string> {
-  const payload: CompanyJWTPayload = {
-    company_id: company.id,
-    username: company.username,
-    company_name: company.company_name,
-    status: company.status,
-  };
-
-  return new SignJWT(payload)
-    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
-    .setIssuedAt()
-    .setExpirationTime('7d')
-    .sign(getJwtSecret());
-}
-
-/**
- * Verify a JWT session token and return its decoded payload.
- */
-export async function verifyCompanyToken(token: string): Promise<CompanyJWTPayload | null> {
-  try {
-    const { payload } = await jwtVerify(token, getJwtSecret(), {
-      algorithms: ['HS256'],
-    });
-    return payload as unknown as CompanyJWTPayload;
-  } catch {
-    return null;
+  const secret = process.env.JWT_SECRET?.trim();
+  if (process.env.NODE_ENV === 'production' && (!secret || secret.length < 32)) {
+    throw new Error('JWT_SECRET must be set to at least 32 characters.');
   }
+  return new TextEncoder().encode(secret || 'dev-insecure-secret-key-32-characters-minimum-for-hs256');
 }
+export async function hashPassword(value: string) { return bcrypt.hash(value, 12); }
+export async function verifyPassword(value: string, hash: string) { return bcrypt.compare(value, hash); }
 
+export async function signCompanyToken(user: AuthUser): Promise<string> {
+  return new SignJWT({ company_id: user.company_id, username: user.username, role: user.role })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' }).setIssuedAt().setExpirationTime('7d').sign(getJwtSecret());
+}
+export async function verifyCompanyToken(token: string): Promise<(CompanyJWTPayload & { role?: AppRole }) | null> {
+  try {
+    const { payload } = await jwtVerify(token, getJwtSecret(), { algorithms: ['HS256'] });
+    return payload as unknown as CompanyJWTPayload & { role?: AppRole };
+  } catch { return null; }
+}
 export type AuthResult =
-  | { authenticated: true; company: Company }
+  | { authenticated: true; company: Company; user: AuthUser }
   | { authenticated: false; error: string; status: number };
 
-/**
- * Extract token from Authorization header or cookie and authenticate the company.
- *
- * CRITICAL SECURITY INVARIANTS:
- * 1. Company ID is determined strictly from the verified cryptographically signed JWT.
- * 2. Client-supplied company IDs in bodies/headers are completely ignored.
- * 3. Checks current database status; if company is DISABLED, rejects immediately.
- */
 export async function authenticateRequest(request: Request): Promise<AuthResult> {
-  let token: string | null = null;
-
-  // 1. Check Authorization: Bearer <token>
   const authHeader = request.headers.get('authorization');
-  if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-    token = authHeader.slice(7).trim();
-  }
-
-  // 2. Check Cookie: session=<token>
+  let token = authHeader?.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : null;
   if (!token) {
-    const cookieHeader = request.headers.get('cookie');
-    if (cookieHeader) {
-      const match = cookieHeader.match(/(?:^|;\s*)session=([^;]+)/);
-      if (match) {
-        token = decodeURIComponent(match[1]);
-      }
-    }
+    const match = request.headers.get('cookie')?.match(/(?:^|;\s*)session=([^;]+)/);
+    if (match) token = decodeURIComponent(match[1]);
   }
-
-  if (!token) {
-    return {
-      authenticated: false,
-      error: 'Authentication token missing or invalid',
-      status: 401,
-    };
-  }
-
+  if (!token) return { authenticated: false, error: 'Authentication token missing or invalid', status: 401 };
   const payload = await verifyCompanyToken(token);
-  if (!payload || !payload.company_id) {
-    return {
-      authenticated: false,
-      error: 'Invalid or expired authentication session',
-      status: 401,
-    };
-  }
+  if (!payload?.company_id || !payload.username) return { authenticated: false, error: 'Invalid or expired authentication session', status: 401 };
+  const ownerName = process.env.PLATFORM_ADMIN_USERNAME?.trim();
+  const ownerHash = process.env.PLATFORM_ADMIN_PASSWORD_HASH?.trim();
+  if (ownerName && ownerHash) await ensureOwner(ownerName, ownerHash);
+  const users = await collection<AppUser>('users');
+  const account = await users.findOne({ username: payload.username, company_id: payload.company_id });
+  if (!account || account.status !== 'ACTIVE') return { authenticated: false, error: 'Account is disabled or no longer exists.', status: 403 };
+  const storedRole = account.role;
+  const user = { username: account.username, role: storedRole, company_id: account.company_id };
+  const data = await getCompany();
+  const company = {
+    id: data._id, company_name: data.company_name, username: account.username, password_hash: '',
+    status: 'ACTIVE' as const, google_drive_folder_id: null, google_drive_file_id: null,
+    google_drive_file_name: null, google_drive_md5: null, google_drive_modified_time: null,
+    google_refresh_token: null, active_catalog_version: data.active_catalog_version,
+    data_version: data.data_version, item_count: data.item_count, last_sync_at: data.last_sync_at,
+    sync_status: 'SUCCESS' as const, sync_error: null, created_at: new Date(), updated_at: new Date(),
+  } as Company;
+  return { authenticated: true, company, user };
+}
 
-  // Re-verify against active database state to enforce immediate revocation/disablement
-  const company = await db.findCompanyById(payload.company_id);
-  if (!company) {
-    return {
-      authenticated: false,
-      error: 'Company account does not exist',
-      status: 401,
-    };
-  }
-
-  if (company.status === 'DISABLED') {
-    return {
-      authenticated: false,
-      error: 'Company account has been disabled. Please contact your administrator.',
-      status: 403,
-    };
-  }
-
+export async function authenticateLogin(username: string, password: string) {
+  const ownerName = process.env.PLATFORM_ADMIN_USERNAME?.trim();
+  const ownerHash = process.env.PLATFORM_ADMIN_PASSWORD_HASH?.trim();
+  if (ownerName && ownerHash) await ensureOwner(ownerName, ownerHash);
+  const users = await collection<AppUser>('users');
+  const account = await users.findOne({ username: username.trim() });
+  if (!account || account.status !== 'ACTIVE' || !(await verifyPassword(password, account.password_hash))) return null;
+  const company = await getCompany();
   return {
-    authenticated: true,
-    company,
+    user: { username: account.username, role: account.role, company_id: account.company_id },
+    company: {
+      id: company._id, company_name: company.company_name, username: account.username,
+      password_hash: '', status: 'ACTIVE' as const, google_drive_folder_id: null,
+      google_drive_file_id: null, google_drive_file_name: null, google_drive_md5: null,
+      google_drive_modified_time: null, google_refresh_token: null,
+      active_catalog_version: company.active_catalog_version, data_version: company.data_version,
+      item_count: company.item_count, last_sync_at: company.last_sync_at,
+      sync_status: 'SUCCESS' as const, sync_error: null, created_at: new Date(), updated_at: new Date(),
+    } as Company,
   };
 }

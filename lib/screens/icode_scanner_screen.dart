@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
-import '../services/database_service.dart';
+import '../services/api_service.dart';
+import '../services/auth_service.dart';
 
 const _kOrange = Color(0xFFFF8C00);
 const _kRed = Color(0xFFE53935);
@@ -20,7 +21,7 @@ class ICodeScannerScreen extends StatefulWidget {
 
 class _ICodeScannerScreenState extends State<ICodeScannerScreen>
     with TickerProviderStateMixin {
-  final DatabaseService _databaseService = DatabaseService();
+  final ApiService _apiService = ApiService();
 
   CameraController? _cameraController;
   late final TextRecognizer _textRecognizer;
@@ -107,13 +108,16 @@ class _ICodeScannerScreenState extends State<ICodeScannerScreen>
             await _cameraController!.pausePreview();
           }
         } catch (_) {}
-        final item = await _databaseService.findItem(code);
+        final token = AuthService().currentToken;
+        if (token == null) throw Exception('Please sign in again.');
+        final item = await _apiService.lookupItem(token: token, code: code);
         if (!mounted) return;
         setState(() { _scannedCode = code; _scannedItem = item; _itemNotFound = (item == null); });
         _slideCtrl.forward();
       }
     } catch (e) {
       debugPrint('OCR error: $e');
+      if (mounted) setState(() => _status = e.toString());
     } finally {
       _isProcessing = false;
     }

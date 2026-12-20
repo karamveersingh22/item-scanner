@@ -148,8 +148,10 @@ export class VercelBlobStorage implements StorageAdapter {
       return reviveDates(json);
     } catch (err: any) {
       if (err.name === 'BlobNotFoundError' || err.status === 404) return null;
-      console.warn('VercelBlobStorage readConfig warning:', err.message);
-      return null;
+      // Only a missing blob means this is a first-time setup. Treat outages,
+      // suspension, and authorization failures as storage errors so the caller
+      // cannot mistake them for an empty store and try to seed a new account.
+      throw err;
     }
   }
 

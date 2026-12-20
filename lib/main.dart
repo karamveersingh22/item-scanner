@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/icode_scanner_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/auth_service.dart';
-import 'services/cloud_sync_service.dart';
+import 'services/api_service.dart';
 import 'services/database_service.dart';
 
 const _kOrange = Color(0xFFFF8C00);
@@ -117,10 +117,8 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
-  final databaseService = DatabaseService();
   final codeController = TextEditingController();
   final FocusNode _focusNode = FocusNode();
-  final CloudSyncService _cloudSyncService = CloudSyncService();
 
   Map<String, dynamic>? item;
   bool loading = true;
@@ -129,7 +127,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   String? syncWarning;
   int itemCount = 0;
   String lastSyncTime = '';
-  Timer? _periodicSyncTimer;
+  Timer? _searchDebounce;
 
   // Selected customer category (default 'b')
   String _selectedCategory = 'b';
@@ -154,114 +152,38 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
     _pulseAnim = Tween<double>(begin: 1.0, end: 1.06)
         .animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
 
-    _cloudSyncService.stateNotifier.addListener(_onSyncStateChanged);
-
-    _loadLastSyncTime().then((_) {
-      initializeDatabase().then((_) {
-        if (mounted) {
-          _startBackgroundSync();
-          // Periodic automatic background check every 15 minutes (non-blocking)
-          _periodicSyncTimer = Timer.periodic(
-            const Duration(minutes: 15),
-            (_) {
-              if (mounted) _startBackgroundSync();
-            },
-          );
-        }
-      });
-    });
+    initializeDatabase();
   }
 
   @override
   void dispose() {
-    _periodicSyncTimer?.cancel();
-    _cloudSyncService.stateNotifier.removeListener(_onSyncStateChanged);
     _slideCtrl.dispose();
     _pulseCtrl.dispose();
     _focusNode.dispose();
+    _searchDebounce?.cancel();
     codeController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadLastSyncTime() async {
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString('last_sync_time') ?? '';
-    if (mounted && saved.isNotEmpty) setState(() => lastSyncTime = saved);
-  }
-
-  void _onSyncStateChanged() {
-    if (!mounted) return;
-    final state = _cloudSyncService.state;
-    setState(() {
-      syncingDatabase = state.isSyncing;
-      status = state.message;
-      if (state.isFailed) {
-        final reason = state.lastError?.trim();
-        syncWarning = reason == null || reason.isEmpty
-            ? 'Sync failed. The displayed catalog is from the last successful sync and its prices may be outdated.'
-            : 'Sync failed: $reason. The displayed catalog is from the last successful sync and its prices may be outdated.';
-      } else if (state.isSuccess) {
-        syncWarning = null;
-      }
-      if (state.isSuccess) {
-        databaseService.getItemCount().then((cnt) {
-          if (mounted) setState(() => itemCount = cnt);
-        });
-        _refreshVisibleItemAfterSync();
-        _loadLastSyncTime();
-      }
-    });
-  }
-
-  Future<void> _refreshVisibleItemAfterSync() async {
-    final oldCode = item?['I_CODE']?.toString();
-    if (oldCode == null || oldCode.trim().isEmpty) return;
-    final normalizedCode = _normalizeItemCode(oldCode);
-
-    try {
-      final refreshedItem = await databaseService.findItem(normalizedCode);
-      if (!mounted ||
-          _normalizeItemCode(item?['I_CODE']?.toString() ?? '') != normalizedCode) {
-        return;
-      }
-      setState(() {
-        item = refreshedItem;
-        if (refreshedItem == null) {
-          status = 'Item not found in the synchronized catalog: $normalizedCode';
-        }
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => status = 'Could not refresh item after sync: $e');
-    }
-  }
-
-  String _normalizeItemCode(String code) {
-    final trimmed = code.trim();
-    final numericCode = RegExp(r'^(\d+)\.0+$').firstMatch(trimmed);
-    return numericCode?.group(1) ?? trimmed;
-  }
-
-  /// Non-blocking background sync on launch.
-  /// The local SQLite database is already initialized and scanning is instantly available.
-  Future<void> _startBackgroundSync() async {
-    await _cloudSyncService.synchronize(force: false);
-  }
-
-  /// Manual synchronization triggered from the UI.
-  Future<void> syncDatabase() async {
-    if (_cloudSyncService.state.isSyncing) return;
-    await _cloudSyncService.synchronize(force: true);
-  }
-
   Future<void> initializeDatabase() async {
+    final company = AuthService().currentCompany;
+    if (!mounted) return;
+    setState(() { itemCount = company?.itemCount ?? 0; lastSyncTime = company?.lastSyncAt ?? ''; loading = false; status = itemCount > 0 ? '$itemCount shared items available ✓' : 'No catalog published yet'; });
+  }
+
+  Future<void> syncDatabase() async {
+    if (syncingDatabase) return;
+    final token = AuthService().currentToken;
+    if (token == null) return;
+    setState(() { syncingDatabase = true; status = 'Connecting to shared catalog…'; });
     try {
-      final count = await databaseService.getItemCount();
+      final company = await ApiService().getMe(token: token);
       if (!mounted) return;
-      setState(() { itemCount = count; loading = false; status = '$count items ready \u2713'; });
+      setState(() { itemCount = company.itemCount; status = '$itemCount shared items available ✓'; });
     } catch (e) {
-      if (!mounted) return;
-      setState(() { loading = false; status = 'Database error:\n$e'; });
+      if (mounted) setState(() => status = e.toString());
+    } finally {
+      if (mounted) setState(() => syncingDatabase = false);
     }
   }
 
@@ -281,7 +203,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       return;
     }
     final stopwatch = Stopwatch()..start();
-    final result = await databaseService.findItem(code);
+    final token = AuthService().currentToken;
+    if (token == null) { if (mounted) setState(() => status = 'Please sign in again.'); return; }
+    Map<String, dynamic>? result;
+    try { result = await ApiService().lookupItem(token: token, code: code); } catch (e) { if (mounted) setState(() => status = e.toString()); return; }
     stopwatch.stop();
     if (!mounted) return;
     setState(() {
@@ -299,6 +224,8 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   bool get _isError =>
       status.toLowerCase().contains('error') ||
       status.toLowerCase().contains('failed') ||
+      status.toLowerCase().contains('connection') ||
+      status.toLowerCase().contains('internet') ||
       status.toLowerCase().contains('not found');
 
   bool get _isSuccess => status.contains('\u2713');
@@ -631,7 +558,10 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
       style: GoogleFonts.outfit(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w600),
       onChanged: (v) {
         final code = v.trim();
-        if (code.length >= 3) { searchItem(); }
+        if (code.length >= 3) {
+          _searchDebounce?.cancel();
+          _searchDebounce = Timer(const Duration(milliseconds: 350), searchItem);
+        }
         else { setState(() { item = null; status = '$itemCount items ready \u2713'; }); }
       },
       onSubmitted: (_) => searchItem(),
@@ -651,7 +581,7 @@ class _HomePageState extends State<HomePage> with TickerProviderStateMixin {
   Widget _buildButtons() => Column(children: [
     Row(children: [
       Expanded(child: _GradButton(
-        label: syncingDatabase ? 'SYNCING...' : 'SYNC DATABASE',
+        label: syncingDatabase ? 'CONNECTING...' : 'CHECK SERVER',
         icon: syncingDatabase
           ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
           : const Icon(Icons.cloud_download_rounded, color: Colors.white, size: 20),

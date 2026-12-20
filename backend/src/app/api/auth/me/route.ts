@@ -12,6 +12,7 @@ export async function GET(request: NextRequest) {
 
     return apiSuccess({
       company: toSafeCompany(auth.company),
+      user: { username: auth.user.username, role: auth.user.role },
     });
   } catch (error) {
     console.error('Auth me error:', error);

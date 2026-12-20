@@ -100,9 +100,9 @@ export default function HomePage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14M12 5l7 7-7 7" />
                 </svg>
               </div>
-              <h3 className="font-semibold text-white text-base mb-2">Offline-First Item Catalog Access</h3>
+              <h3 className="font-semibold text-white text-base mb-2">Shared Online Catalog</h3>
               <p className="text-sm text-slate-400 leading-relaxed">
-                Local indexing ensures inventory records remain instantly accessible even with intermittent connectivity.
+                Every signed-in phone looks up the current published item data from the shared server.
               </p>
             </div>
 
@@ -124,9 +124,9 @@ export default function HomePage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                 </svg>
               </div>
-              <h3 className="font-semibold text-white text-base mb-2">Google Drive Integration</h3>
+              <h3 className="font-semibold text-white text-base mb-2">Workbook Upload and Preview</h3>
               <p className="text-sm text-slate-400 leading-relaxed">
-                Connects directly to Google Drive to locate and retrieve the administrator-selected item master spreadsheet.
+                The client uploads an Excel workbook in the portal, reviews the preview, and publishes it to employee phones.
               </p>
             </div>
 
@@ -136,9 +136,9 @@ export default function HomePage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
                 </svg>
               </div>
-              <h3 className="font-semibold text-white text-base mb-2">Company-Managed Catalog Synchronization</h3>
+              <h3 className="font-semibold text-white text-base mb-2">Owner-Controlled Accounts</h3>
               <p className="text-sm text-slate-400 leading-relaxed">
-                Empowers authorized personnel to trigger, review, and manage atomic catalog updates from the administration panel.
+                The platform owner creates and resets accounts. Client upload permissions are separate from account management.
               </p>
             </div>
           </div>

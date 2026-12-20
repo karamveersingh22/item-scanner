@@ -108,7 +108,7 @@ class ApiService {
               'password': password,
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 100));
 
       final Map<String, dynamic> body = _parseJsonResponse(response.body);
 
@@ -176,7 +176,7 @@ class ApiService {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
-      ).timeout(const Duration(seconds: 10));
+      ).timeout(const Duration(seconds: 90));
 
       final Map<String, dynamic> body = _parseJsonResponse(response.body);
 
@@ -318,6 +318,37 @@ class ApiService {
         'Network communication error: ${e.message}',
         isNetworkError: true,
       );
+    }
+  }
+
+  /// Look up one item directly in the current shared cloud catalog.
+  Future<Map<String, dynamic>?> lookupItem({required String token, required String code}) async {
+    final base = await getBaseUrl();
+    final uri = Uri.parse('$base/api/catalog/lookup').replace(queryParameters: {'code': code.trim()});
+    try {
+      _ensureNetworkAllowed();
+      final response = await http.get(uri, headers: {'Authorization': 'Bearer $token'}).timeout(const Duration(seconds: 90));
+      final body = _parseJsonResponse(response.body);
+      if (response.statusCode == 200 && body['success'] == true) {
+        final item = (body['data'] as Map<String, dynamic>?)?['item'];
+        if (item is! Map<String, dynamic>) return null;
+        return {
+          'I_CODE': item['i_code'], 'ITEM_NAME': item['item_name'], 'DESCRIBE': item['describe'],
+          'QUANTITY': item['quantity'], 'RATE': item['rate'], 'DISC_PER': item['disc_per'],
+          for (var letter = 97; letter <= 110; letter++)
+            'DISC_${String.fromCharCode(letter).toUpperCase()}': item['disc_${String.fromCharCode(letter)}'],
+          'TAX_PER': item['tax_per'],
+        };
+      }
+      if (response.statusCode == 401) throw ApiException('Session expired. Please sign in again.', statusCode: 401, isUnauthorized: true);
+      if (response.statusCode == 403) throw ApiException(body['error']?.toString() ?? 'Account is disabled.', statusCode: 403, isForbidden: true);
+      throw ApiException(body['error']?.toString() ?? 'Item lookup failed (${response.statusCode}).', statusCode: response.statusCode);
+    } on SocketException {
+      throw ApiException('No internet connection. Item lookup needs an internet connection.', isNetworkError: true);
+    } on TimeoutException {
+      throw ApiException('The server did not respond yet. It may be waking up; please retry.', isNetworkError: true);
+    } on http.ClientException catch (e) {
+      throw ApiException('Network error: ${e.message}', isNetworkError: true);
     }
   }
 

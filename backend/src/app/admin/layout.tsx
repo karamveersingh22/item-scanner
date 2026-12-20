@@ -10,6 +10,7 @@ interface SafeCompany {
   company_name: string;
   username: string;
   status: string;
+  role?: 'OWNER' | 'CLIENT' | 'EMPLOYEE';
   item_count: number;
   last_sync_at: string | null;
   sync_status: string;
@@ -23,6 +24,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   const [company, setCompany] = useState<SafeCompany | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isPortalBlocked, setIsPortalBlocked] = useState(false);
 
   const isLoginPage = pathname === '/admin/login';
 
@@ -42,7 +44,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         if (res.ok) {
           const json = await res.json();
           if (json.success && json.data?.company) {
-            setCompany(json.data.company);
+            const role = json.data.user?.role;
+            if (role === 'EMPLOYEE') {
+              setIsPortalBlocked(true);
+              setIsLoading(false);
+              return;
+            }
+            setCompany({ ...json.data.company, role });
             setIsLoading(false);
             return;
           }
@@ -94,12 +102,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
+  if (isPortalBlocked) {
+    return <div className="min-h-screen bg-[#0D0D1A] flex items-center justify-center p-6 text-white"><div className="max-w-md rounded-2xl border border-[#2A2A4A] bg-[#14142B] p-7 text-center"><h1 className="text-xl font-bold">Phone app account</h1><p className="mt-3 text-sm text-white/60">This account can look up items in the mobile app. It does not have access to the admin portal.</p><button onClick={handleLogout} className="mt-6 rounded-lg bg-orange-500 px-5 py-2 font-semibold">Sign out</button></div></div>;
+  }
+
   const navItems = [
-    { label: 'Dashboard', href: '/admin', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
-    { label: 'Company Profile', href: '/admin/profile', icon: 'M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4' },
-    { label: 'Login Credentials', href: '/admin/credentials', icon: 'M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z' },
-    { label: 'Google Drive', href: '/admin/drive', icon: 'M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 00-9.78 2.096A4.001 4.001 0 003 15z' },
-    { label: 'Data & Sync', href: '/admin/sync', icon: 'M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15' },
+    { label: 'Dashboard', href: '/admin', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 0 012-2h2a2 0 012 2v2a2 0 01-2 2h-2V6z' },
+    { label: 'Upload workbook', href: '/admin/upload', icon: 'M12 16V4m0 0L7 9m5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3' },
+    ...(company?.role === 'OWNER' ? [{ label: 'Accounts', href: '/admin/users', icon: 'M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15' }] : []),
   ];
 
   return (
@@ -127,7 +137,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <span>{company?.company_name}</span>
                 <span className={`inline-block w-2 h-2 rounded-full ${company?.status === 'ACTIVE' ? 'bg-emerald-400 ring-2 ring-emerald-400/20' : 'bg-red-400'}`} />
               </div>
-              <div className="text-xs text-white/50">@{company?.username}</div>
+              <div className="text-xs text-white/50">@{company?.username} · {company?.role}</div>
             </div>
 
             <button

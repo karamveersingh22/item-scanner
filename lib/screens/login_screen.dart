@@ -377,6 +377,14 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               ),
             ),
           ),
+          if (_isLoading) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Connecting to the backend. It may take a little longer while the server wakes up.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.outfit(color: Colors.white54, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );

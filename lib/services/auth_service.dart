@@ -92,8 +92,7 @@ class AuthService {
         }
 
         if (e.isNetworkError) {
-          // Device is offline: fallback to cached company profile
-          debugPrint('Backend unreachable during session check. Falling back to offline session.');
+          // Restore the signed-in shell only; item lookups still require a live API response.
           final cachedCompany = await _loadCachedProfile();
           if (cachedCompany != null && cachedCompany.isActive) {
             _currentCompany = cachedCompany;
@@ -101,7 +100,7 @@ class AuthService {
           }
         }
 
-        // Other API error: clear session to be safe
+        // Online-only access: an unverified stored session never opens the catalog.
         await logout();
         return null;
       }

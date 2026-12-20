@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
-import { db } from '@/lib/db';
-import { verifyPassword, signCompanyToken } from '@/lib/auth';
+import { authenticateLogin, signCompanyToken } from '@/lib/auth';
 import { apiError, apiSuccess } from '@/lib/response';
 import { toSafeCompany } from '@/lib/types';
 
@@ -17,30 +16,15 @@ export async function POST(request: NextRequest) {
       return apiError('Password is required', 400);
     }
 
-    const company = await db.findCompanyByUsername(username);
-    if (!company) {
-      // Use generic error to avoid username enumeration attacks
-      return apiError('Invalid username or password', 401);
-    }
-
-    // Check account status
-    if (company.status === 'DISABLED') {
-      return apiError('Company account has been disabled. Please contact support.', 403);
-    }
-
-    // Verify password hash
-    const isValid = await verifyPassword(password, company.password_hash);
-    if (!isValid) {
-      return apiError('Invalid username or password', 401);
-    }
-
-    // Generate signed JWT session token
-    const token = await signCompanyToken(company);
-    const safeCompany = toSafeCompany(company);
+    const result = await authenticateLogin(username, password);
+    if (!result) return apiError('Invalid username or password', 401);
+    const token = await signCompanyToken(result.user);
+    const safeCompany = toSafeCompany(result.company);
 
     const response = apiSuccess({
       token,
       company: safeCompany,
+      user: { username: result.user.username, role: result.user.role },
     });
 
     // Set secure session cookie (for Company Management Web Panel)
