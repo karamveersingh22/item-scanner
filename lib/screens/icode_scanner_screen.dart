@@ -7,6 +7,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
+import '../services/database_service.dart';
 
 const _kOrange = Color(0xFFFF8C00);
 const _kRed = Color(0xFFE53935);
